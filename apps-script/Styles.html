@@ -277,6 +277,19 @@
   .chk:has(input:checked) { border-color: var(--primary-2); background: var(--primary-soft); }
   .chk b { display: block; font-weight: 600; }
   .chk small { display: block; font-size: 12px; color: var(--muted); }
+  /* Combo con checkboxes (Destino del producto) */
+  .multi { position: relative; }
+  .multi > summary { list-style: none; cursor: pointer; position: relative; padding-right: 34px; }
+  .multi > summary::-webkit-details-marker { display: none; }
+  .multi > summary::after {
+    content: '▾'; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--muted);
+  }
+  .multi[open] > summary { border-color: var(--primary-2); background: #fff; box-shadow: 0 0 0 4px var(--primary-soft); }
+  .multi-panel {
+    position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 6px);
+    display: flex; flex-direction: column; gap: 6px; padding: 8px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow);
+  }
   .route {
     grid-column: 1 / -1; font-size: 12.5px; color: #334155; padding: 10px 12px;
     background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;

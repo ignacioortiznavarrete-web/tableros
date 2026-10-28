@@ -51,7 +51,7 @@
     return s.etapaActual === etapa(id).paso && st.aplica && st.estado !== 'Aprobado';
   }
   function etiquetaCondicion(c) {
-    return c === 'exportacion' ? 'Sólo exportación' : c === 'produccion' ? 'Si requiere producción' : '';
+    return c === 'exportacion' ? 'Si incluye exportación' : c === 'produccion' ? 'Si requiere producción' : '';
   }
   function esMio(id) { return APP.data.roles.indexOf(id) >= 0; }
   function nombreDesdeCorreo(email) {
@@ -196,6 +196,7 @@
    * Campos de un cuestionario agrupados por sección. `valores` = { idPregunta: valor }.
    * Las preguntas con `depende` quedan ocultas hasta que la pregunta madre tenga ese valor.
    */
+  let contadorListas = 0;
   function preguntasHtml(preguntas, valores) {
     function previo(id) {
       const x = valores[id] == null ? '' : String(valores[id]);
@@ -218,6 +219,11 @@
       if (p.tipo === 'select') {
         control = '<select class="select" name="f_' + p.id + '"><option value="">Selecciona…</option>' +
           p.opciones.map(function (o) { return '<option' + (actual === o ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>';
+      } else if (p.tipo === 'lista') {
+        const dl = 'dl-' + p.id + '-' + (++contadorListas);
+        control = '<input class="input" name="f_' + p.id + '" list="' + dl + '" value="' + esc(actual) + '" placeholder="Escribe para buscar…" data-lista>' +
+          '<datalist id="' + dl + '">' + p.opciones.map(function (o) { return '<option value="' + esc(o) + '">'; }).join('') + '</datalist>' +
+          '<span class="hint">' + p.opciones.length + ' opciones en el catálogo</span>';
       } else if (p.tipo === 'textarea') {
         control = '<textarea class="textarea" name="f_' + p.id + '">' + esc(actual) + '</textarea>';
       } else {
@@ -247,10 +253,25 @@
     preguntas.forEach(function (p) {
       const c = form.elements['f_' + p.id];
       const oculto = c.closest('.field').hidden;
-      destino[p.id] = oculto ? '' : c.value;
-      if (!oculto && p.requerida && !String(c.value).trim()) marcar(c, p.texto);
+      destino[p.id] = oculto ? '' : c.value.trim();
+      if (oculto) return;
+      if (p.requerida && !String(c.value).trim()) marcar(c, p.texto);
+      else if (p.tipo === 'lista' && c.value.trim() && p.opciones.indexOf(c.value.trim()) < 0) {
+        marcar(c, p.texto + ' (elige un valor del catálogo)');
+      }
     });
   }
+
+  function destinosMarcados(form) {
+    return Array.prototype.map.call(form.querySelectorAll('input[name=destino]:checked'), function (c) { return c.value; });
+  }
+
+  // Cierra los combos de checkboxes al hacer clic fuera de ellos
+  document.addEventListener('click', function (ev) {
+    document.querySelectorAll('details[data-multi][open]').forEach(function (d) {
+      if (!d.contains(ev.target)) d.open = false;
+    });
+  });
 
   /** Formulario de solicitud. Si se pasa `sol`, es el formulario de edición del PMO. */
   function formularioHtml(sol) {
@@ -275,11 +296,17 @@
           '<input class="input" name="proyecto" placeholder="Ej. Línea Melamina Norte"' + v(ed && sol.proyecto) + '></div>' +
         '<div class="field"><label>Solicitante <span class="req">*</span></label>' +
           '<input class="input" name="solicitante" value="' + esc(ed ? sol.solicitante : nombreDesdeCorreo(d.usuario)) + '"></div>' +
-        '<div class="field"><label>Destino del producto</label>' +
-          '<label class="chk"><input type="checkbox" name="exportacion"' + (ed && sol.exportacion ? ' checked' : '') + '>' +
-            '<span class="chk-box" aria-hidden="true"></span>' +
-            '<span><b>Exportación</b><small data-destino>' + (ed && sol.exportacion ? 'Internacional' : 'Sin marcar = Nacional') + '</small></span></label>' +
-          '<span class="hint">Si es exportación, se agrega Operaciones Portuarias al final.</span></div>' +
+        '<div class="field"><label>Destino del producto <span class="req">*</span></label>' +
+          '<details class="multi" data-multi>' +
+            '<summary class="select" data-multi-txt>Selecciona…</summary>' +
+            '<div class="multi-panel">' + d.destinos.map(function (o) {
+              const marcado = ed && String(sol.destino).indexOf(o) >= 0;
+              return '<label class="chk"><input type="checkbox" name="destino" value="' + esc(o) + '"' + (marcado ? ' checked' : '') + '>' +
+                '<span class="chk-box" aria-hidden="true"></span><span><b>' + esc(o) + '</b>' +
+                (o === 'Exportación' ? '<small>Agrega Operaciones Portuarias al final</small>' : '') + '</span></label>';
+            }).join('') + '</div>' +
+          '</details>' +
+          '<span class="hint">Marca una o ambas opciones.</span></div>' +
         '<div class="field"><label>¿Requiere producción? <span class="req">*</span></label>' +
           '<select class="select" name="produccion">' + opcionesSiNo(ed ? (sol.produccion ? 'Sí' : 'No') : '') + '</select>' +
           '<span class="hint">Si es Sí, se agrega Producción antes de Operaciones.</span></div>' +
@@ -367,14 +394,16 @@
     selTipo.addEventListener('change', onTipo);
     selSub.addEventListener('change', onSub);
     function onRuta() {
-      const flags = { exportacion: form.elements.exportacion.checked, produccion: form.elements.produccion.value === 'Sí' };
-      form.querySelector('[data-destino]').textContent = flags.exportacion ? 'Internacional' : 'Sin marcar = Nacional';
+      const destinos = destinosMarcados(form);
+      const flags = { exportacion: destinos.indexOf('Exportación') >= 0, produccion: form.elements.produccion.value === 'Sí' };
+      form.querySelector('[data-multi-txt]').textContent = destinos.length === 2 ? 'Nacional y Exportación (ambos)' :
+        destinos.length ? destinos[0] : 'Selecciona…';
       const pasos = APP.data.pasos.filter(function (p) { return !p.condicion || flags[p.condicion]; }).map(function (p) {
         return p.etapas.map(function (id) { return etapa(id).nombre; }).join(' + ');
       });
       form.querySelector('[data-ruta]').innerHTML = '<b>Recorrido:</b> Solicitud → ' + pasos.map(esc).join(' → ');
     }
-    form.elements.exportacion.addEventListener('change', onRuta);
+    form.querySelectorAll('input[name=destino]').forEach(function (c) { c.addEventListener('change', onRuta); });
     form.elements.produccion.addEventListener('change', onRuta);
     form.addEventListener('reset', function () { setTimeout(onRuta, 0); });
     onRuta();
@@ -401,7 +430,7 @@
       material: el.material.value,
       tipo: el.tipo.value,
       subfamilia: el.subfamilia.value,
-      exportacion: el.exportacion.checked ? 'Sí' : 'No',
+      destino: destinosMarcados(form),
       produccion: el.produccion.value,
       respuestas: {}
     };
@@ -413,6 +442,7 @@
     if (!datos.proyecto.trim()) marcar(el.proyecto, 'Proyecto');
     if (!datos.solicitante.trim()) marcar(el.solicitante, 'Solicitante');
     if (!datos.produccion) marcar(el.produccion, '¿Requiere producción?');
+    if (!datos.destino.length) marcar(form.querySelector('[data-multi-txt]'), 'Destino del producto');
     const valido = APP.data.catalogo.some(function (x) {
       return norm(x.d) === norm(datos.material) && x.t === datos.tipo && x.s === datos.subfamilia;
     });
@@ -466,7 +496,7 @@
     m.innerHTML = '<div class="modal" role="dialog" aria-modal="true">' +
       '<div class="check">✓</div><h3>Solicitud ingresada</h3>' +
       '<div class="num">' + esc(res.numero) + '</div>' +
-      '<p>Se creó el archivo de factibilidad con la solicitud del PMO. T&D completará la factibilidad técnica en Liberaciones.</p>' +
+      '<p>Se creó el archivo de factibilidad con la solicitud del PMO. Tras la aprobación del PMO, T&D completará la factibilidad técnica.</p>' +
       '<div class="row">' +
         '<a class="btn btn-ghost" target="_blank" href="' + esc(res.carpetaUrl) + '">Abrir carpeta</a>' +
         '<a class="btn btn-ghost" target="_blank" href="' + esc(res.factibilidadUrl) + '">Ver factibilidad</a>' +
@@ -698,7 +728,7 @@
           '<span>Subfamilia: <b>' + esc(s.subfamilia) + '</b></span>' +
           '<span>Solicitante: <b>' + esc(s.solicitante) + '</b></span>' +
           '<span>' + esc(s.fecha) + '</span>' +
-          '<span class="tag">' + (s.exportacion ? 'Exportación' : 'Nacional') + '</span>' +
+          '<span class="tag">' + esc(s.destino) + '</span>' +
           '<span class="tag ' + (s.tydRespondida ? 'ok' : 'warn') + '">Factibilidad T&D: ' + (s.tydRespondida ? 'respondida' : 'pendiente') + '</span>' +
           (s.produccion ? '<span class="tag">Producción</span>' : '') +
         '</div></div>' +

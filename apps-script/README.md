@@ -1,15 +1,13 @@
 # Solicitudes de Materiales · Tableros (Google Apps Script)
 
-Web App que gestiona el flujo
+Web App que gestiona el flujo **lineal**
 
 ```
-Solicitud → PMO → ┬ Costos ┬ → Planificación → Producción* → Operaciones → Operaciones Portuarias*
-                  └ T&D    ┘
+Solicitud → PMO → T&D → Costos → Planificación → Producción* → Operaciones → Operaciones Portuarias*
 ```
 
-- **Costos y T&D** son liberaciones en paralelo: el flujo se divide y sólo continúa cuando ambas aprueban.
 - \* **Producción** sólo si la solicitud marca *¿Requiere producción? = Sí*.
-- \* **Operaciones Portuarias** (hoja `Exportacion`) sólo si marca *¿Es de exportación? = Sí*.
+- \* **Operaciones Portuarias** (hoja `Exportacion`) sólo si el *Destino del producto* incluye Exportación.
 
 Todo se registra en la planilla *Tableros*.
 
@@ -17,6 +15,7 @@ Todo se registra en la planilla *Tableros*.
 
 | Archivo | Contenido |
 |---|---|
+| `Catalogos.gs` | Catálogos de búsqueda de las preguntas del PMO (Familia, Espesor, Ancho, Largo, Diseño, Textura, Acabado). |
 | `Code.gs` | Lógica de servidor: validación contra **Reglas**, creación de carpetas/archivo de factibilidad, cambios de estado, correos. |
 | `Index.html` | Estructura de la página (línea de tiempo arriba). |
 | `Styles.html` | Diseño (CSS). |
@@ -26,7 +25,7 @@ Todo se registra en la planilla *Tableros*.
 ## Instalación
 
 1. Abrir la planilla → **Extensiones → Apps Script**.
-2. Crear los archivos `Code.gs`, `Index.html`, `Styles.html` y `JavaScript.html` con el contenido de esta carpeta
+2. Crear los archivos `Catalogos.gs`, `Code.gs`, `Index.html`, `Styles.html` y `JavaScript.html` con el contenido de esta carpeta
    (en el editor: *Configuración del proyecto → Mostrar archivo de manifiesto* para pegar `appsscript.json`).
 3. Ejecutar una vez la función **`configurarHojas`** desde el editor y aceptar los permisos
    (crea encabezados faltantes y la hoja `Historial`; no sobrescribe los encabezados existentes).
@@ -53,9 +52,13 @@ Todo se registra en la planilla *Tableros*.
   la solicitud **no se guarda**. Se valida en la interfaz (listas en cascada) y nuevamente en el servidor.
   Si se modifica `Reglas`, ejecutar `refrescarCatalogo` (o esperar 10 min de caché).
 - **Número de solicitud** correlativo: `SOL-0001`, `SOL-0002`, …
-- **Solicitud del PMO**: al crear la solicitud el PMO responde las preguntas de la hoja *PMO*
-  (`1_Solicitud_Nuevos_Productos_V5_1.xlsx`), configuradas en `PREGUNTAS_PMO`.
-- **Factibilidad técnica (T&D)**: cuando la solicitud llega a Liberaciones, T&D la selecciona y usa
+- **Solicitud del PMO**: además de proyecto, solicitante, material (Reglas), destino y producción, el PMO
+  responde *Familia, Sustrato, Espesor (mm), Ancho (mm), Largo (mm), Diseño, Textura, Acabado y Tipo de
+  Producto* (`PREGUNTAS_PMO`). Espesor, Ancho, Largo y Diseño se buscan escribiendo en el catálogo y el valor
+  debe existir en `Catalogos.gs`; el resto son listas.
+- **Destino del producto**: combo con checkboxes *Nacional* y *Exportación* (una o ambas). Si incluye
+  Exportación se agrega Operaciones Portuarias. Se guarda en la columna *Destino* de `Solicitudes PMO`.
+- **Factibilidad técnica (T&D)**: cuando el PMO aprueba, la solicitud pasa a T&D, que la selecciona y usa
   *📝 Responder factibilidad* para contestar la hoja *Planilla factibilidad téc. V1*
   (`PREGUNTAS_FACTIBILIDAD`, secciones Factibilidad técnica y Valor agregado). Puede actualizarla mientras
   no apruebe, y **no puede aprobar T&D sin haberla respondido**. Las preguntas dependientes (pigmento,
@@ -67,8 +70,6 @@ Todo se registra en la planilla *Tableros*.
 - **Hojas de respuestas en la planilla** (una fila por solicitud, una columna por pregunta):
   `Respuestas PMO` (preguntas del PMO) y `Factibilidad` (respuestas de T&D, con
   *Respondida por (T&D)* y *Fecha respuesta (T&D)*).
-- **Destino**: en el formulario es un checkbox *Exportación*; sin marcar = Nacional. De ahí se deriva
-  "¿Destino del Producto?" (NACIONAL / INTERNACIONAL) y si se agrega Operaciones Portuarias.
   - *Pendiente*: los campos en amarillo de ambas hojas (Familia, Sustrato, Espesor, Ancho, Largo, Diseño,
     Textura, Acabado, Tipo de producto, Tipo de material, Subfamilia, Emisión, Terminación, 1 o 2 caras)
     se buscarán en catálogos en una etapa posterior.
@@ -80,8 +81,8 @@ Todo se registra en la planilla *Tableros*.
   | Etapa | Responsable |
   |---|---|
   | PMO (crea y aprueba) | jose.ortiz@masisa.com |
-  | Costos (liberación en paralelo) | giovanna.espinoza@masisa.com |
-  | T&D (liberación en paralelo) | **por definir** |
+  | T&D (responde la factibilidad) | **por definir** |
+  | Costos | giovanna.espinoza@masisa.com |
   | Planificación | codificacion.corporativa@masisa.com |
   | Producción (si aplica) | ignacio.ortiznavarrete@gmail.com |
   | Operaciones | ramiro.gonzalez@masisa.com |
@@ -96,7 +97,7 @@ Todo se registra en la planilla *Tableros*.
 - **Edición por el PMO**: en cualquier etapa (incluso rechazada o finalizada) el PMO puede usar
   *✎ Editar solicitud* para cambiar proyecto, solicitante, material, exportación/producción y
   factibilidad (se valida igual que al crear). Si la solicitud ya había pasado la aprobación del PMO,
-  **vuelve a la primera liberación (Costos y T&D)**: esas etapas quedan *Pendiente* y las
+  **vuelve a T&D**: esa etapa queda *Pendiente* y las
   posteriores quedan *Reiniciado* hasta que el flujo las alcance de nuevo. El archivo de factibilidad
   se reescribe (y se mueve si cambió solicitante/proyecto), y el cambio queda en `Historial`.
 - **Griffing**: la columna y la hoja ya existen; se integrará más adelante

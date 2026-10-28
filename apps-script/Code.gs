@@ -2,12 +2,11 @@
  * ============================================================================
  *  Tableros · Flujo de Solicitudes de Materiales
  * ----------------------------------------------------------------------------
- *  Solicitud → PMO → [Costos ‖ T&D] → Planificación → Producción* →
+ *  Solicitud → PMO → T&D → Costos → Planificación → Producción* →
  *  Operaciones → Operaciones Portuarias*
  *
- *     ‖  = liberaciones en paralelo: ambas deben aprobar para continuar.
  *     *  = etapa condicional (Producción si "¿Requiere producción?" = Sí,
- *          Operaciones Portuarias si "¿Es de exportación?" = Sí).
+ *          Operaciones Portuarias si el destino incluye Exportación).
  *
  *  - El material se valida contra la hoja "Reglas":
  *        Columna A = Descripción (Material)
@@ -49,19 +48,22 @@ const CONFIG = {
  */
 const ETAPAS = [
   { id: 'PMO',           nombre: 'PMO',                    emails: ['jose.ortiz@masisa.com'],               hoja: null,            paso: 'PMO' },
-  { id: 'COSTOS',        nombre: 'Costos',                 emails: ['giovanna.espinoza@masisa.com'],        hoja: 'Costos',        paso: 'LIBERACIONES' },
-  { id: 'TYD',           nombre: 'T&D',                    emails: [/* TODO: correo responsable T&D */],    hoja: 'T&D',           paso: 'LIBERACIONES' },
+  { id: 'TYD',           nombre: 'T&D',                    emails: [/* TODO: correo responsable T&D */],    hoja: 'T&D',           paso: 'TYD' },
+  { id: 'COSTOS',        nombre: 'Costos',                 emails: ['giovanna.espinoza@masisa.com'],        hoja: 'Costos',        paso: 'COSTOS' },
   { id: 'PLANIFICACION', nombre: 'Planificación',          emails: ['codificacion.corporativa@masisa.com'], hoja: 'Planificacion', paso: 'PLANIFICACION' },
   { id: 'PRODUCCION',    nombre: 'Producción',             emails: ['ignacio.ortiznavarrete@gmail.com'],    hoja: 'Produccion',    paso: 'PRODUCCION',    condicion: 'produccion' },
   { id: 'OPERACIONES',   nombre: 'Operaciones',            emails: ['ramiro.gonzalez@masisa.com'],          hoja: 'Operaciones',   paso: 'OPERACIONES' },
   { id: 'OP_PORTUARIAS', nombre: 'Operaciones Portuarias', emails: [/* TODO: correo Op. Portuarias */],     hoja: 'Exportacion',   paso: 'OP_PORTUARIAS', condicion: 'exportacion' }
 ];
 
-/** Nombre a mostrar para pasos con más de una etapa. */
-const NOMBRE_PASO = { LIBERACIONES: 'Liberaciones' };
+/** Nombre a mostrar para pasos con más de una etapa (hoy el flujo es lineal). */
+const NOMBRE_PASO = {};
 
-/** Compatibilidad con solicitudes creadas antes de las liberaciones en paralelo. */
-const ALIAS_PASO = { COSTOS: 'LIBERACIONES' };
+/** Paso usado cuando Costos y T&D eran paralelos; se resuelve a TYD o COSTOS. */
+const PASO_LEGADO_LIBERACIONES = 'LIBERACIONES';
+
+/** Opciones de "Destino del producto" (se puede marcar una o ambas). */
+const DESTINOS = ['Nacional', 'Exportación'];
 
 const ESTADOS = ['Pendiente', 'En revisión', 'Aprobado', 'Rechazado'];
 
@@ -72,30 +74,41 @@ const ENC_TYD_POR = 'Respondida por (T&D)';
 const ENC_TYD_FECHA = 'Fecha respuesta (T&D)';
 
 /**
- * Preguntas que responde el PMO al crear la solicitud: hoja "PMO" de
- * 1_Solicitud_Nuevos_Productos_V5_1.xlsx.
- *
- * PENDIENTE (celdas en amarillo = se buscarán en catálogos más adelante):
- *   Familia, Sustrato, Espesor (mm), Ancho (mm), Largo (mm), Diseño, Textura, Acabado,
- *   Tipo de Producto. Hoy el material se elige y valida contra la hoja "Reglas".
+ * Preguntas que responde el PMO al crear la solicitud (hoja "PMO" de la planilla).
+ *   tipo 'lista' = búsqueda en un catálogo de Catalogos.gs (`catalogo`); el valor debe existir en él.
  */
 const S_PMO = 'Solicitud PMO';
 const PREGUNTAS_PMO = [
-  { id: 'embalajePmo',      seccion: S_PMO, texto: '¿Tiene especificaciones especiales de Embalaje? (solicitud)', tipo: 'select',
-    opciones: SI_NO, requerida: true },
-  { id: 'embalajeCuales',   seccion: S_PMO, texto: '¿Cuáles especificaciones de Embalaje?',           tipo: 'textarea',
-    requerida: true, depende: { id: 'embalajePmo', valor: 'SI' } },
-  { id: 'textoComercial',   seccion: S_PMO, texto: 'Texto Comercial',                                 tipo: 'text',     requerida: true },
-  { id: 'descProyecto',     seccion: S_PMO, texto: 'Descripción Proyecto',                            tipo: 'textarea', requerida: true },
-  { id: 'categoria',        seccion: S_PMO, texto: 'Categoría de Productos',                          tipo: 'text',     requerida: true },
-  { id: 'uso',              seccion: S_PMO, texto: 'Uso del Producto',                                tipo: 'select',   requerida: true,
-    opciones: ['Interior', 'Exterior', 'Moldaje', 'Construcción', 'Revestimiento', 'Otros'] },
-  { id: 'unidadProducto',   seccion: S_PMO, texto: 'Unidad de Medida del Producto',                   tipo: 'select',   requerida: true,
-    opciones: ['M2', 'M3', 'ML', 'Unidades', 'Kit'] },
-  { id: 'volumenUsd',       seccion: S_PMO, texto: 'Volumen estimado de venta mensual (USD) en m3',   tipo: 'number',   requerida: true },
-  { id: 'fechaLanzamiento', seccion: S_PMO, texto: 'Fecha estimada de lanzamiento',                   tipo: 'date',     requerida: true },
-  { id: 'comentariosPmo',   seccion: S_PMO, texto: 'Comentarios',                                     tipo: 'textarea', requerida: false }
+  { id: 'familia',         seccion: S_PMO, texto: 'Familia',      tipo: 'select', catalogo: 'familia', requerida: true },
+  { id: 'sustrato',        seccion: S_PMO, texto: 'Sustrato',     tipo: 'select', requerida: true,
+    opciones: ['MDF', 'MDP', 'PB', 'OTRO SUSTRATO'] },
+  { id: 'espesor',         seccion: S_PMO, texto: 'Espesor (mm)', tipo: 'lista',  catalogo: 'espesor', requerida: true },
+  { id: 'ancho',           seccion: S_PMO, texto: 'Ancho (mm)',   tipo: 'lista',  catalogo: 'ancho',   requerida: true },
+  { id: 'largo',           seccion: S_PMO, texto: 'Largo (mm)',   tipo: 'lista',  catalogo: 'largo',   requerida: true },
+  { id: 'diseno',          seccion: S_PMO, texto: 'Diseño= Aplica en Desnudos y Recubiertos (Melaminas, Pintados y Enchapados)',
+    tipo: 'lista', catalogo: 'diseno', requerida: true },
+  { id: 'textura',         seccion: S_PMO, texto: 'Textura= Aplica solo para Melaminas',
+    tipo: 'select', catalogo: 'textura', requerida: true },
+  { id: 'acabado',         seccion: S_PMO, texto: 'Acabado= Aplica en Desnudos y Recubiertos (Melaminas, Pintados y Enchapados)',
+    tipo: 'select', catalogo: 'acabado', requerida: true },
+  { id: 'tipoProductoPmo', seccion: S_PMO, texto: 'Tipo de Producto', tipo: 'select', requerida: true,
+    opciones: ['Enchapados', 'Desnudo', 'Madera', 'Melamínico', 'Melamínico/Pigmentado', 'Molduras', 'Pigmentado',
+               'Pintado', 'Pintado/Pigmentado', 'Otro'] }
 ];
+
+/** Opciones de una pregunta: las propias o las de su catálogo. */
+function opcionesDe_(p) {
+  return p.opciones || (p.catalogo ? CATALOGOS[p.catalogo] : null) || [];
+}
+
+/** Preguntas con sus opciones resueltas (para enviarlas a la interfaz). */
+function conOpciones_(preguntas) {
+  return preguntas.map(function (p) {
+    const x = Object.assign({}, p);
+    if (p.tipo === 'select' || p.tipo === 'lista') x.opciones = opcionesDe_(p);
+    return x;
+  });
+}
 
 /**
  * Preguntas de factibilidad que responde T&D: hoja "Planilla factibilidad téc. V1" de
@@ -170,13 +183,13 @@ const PREGUNTAS_FACTIBILIDAD = [
 const COL_SOL = {
   NUMERO: 1, MATERIAL: 2, FACTIBILIDAD: 3, GRIFFING: 4, ESTADO: 5, SOLICITANTE: 6,
   PROYECTO: 7, TIPO: 8, SUBFAMILIA: 9, FECHA: 10, ETAPA: 11, ESTADO_PMO: 12,
-  COMENTARIO_PMO: 13, CORREO: 14, CARPETA: 15, ACTUALIZADO: 16, EXPORTACION: 17, PRODUCCION: 18
+  COMENTARIO_PMO: 13, CORREO: 14, CARPETA: 15, ACTUALIZADO: 16, EXPORTACION: 17, PRODUCCION: 18, DESTINO: 19
 };
 const ENC_SOL = [
   'Numero de solicitud', 'Material', 'Factibilidad', 'Griffing', 'Estado', 'Solicitante',
   'Proyecto', 'Tipo Material', 'Subfamilia', 'Fecha solicitud', 'Etapa actual', 'Estado PMO',
   'Comentario PMO', 'Correo solicitante', 'Carpeta proyecto', 'Última actualización',
-  'Exportación', 'Requiere producción'
+  'Exportación', 'Requiere producción', 'Destino'
 ];
 
 const COL_ETAPA = { NUMERO: 1, MATERIAL: 2, FACTIBILIDAD: 3, ESTADO: 4, COMENTARIO: 5, RESPONSABLE: 6, ACTUALIZADO: 7 };
@@ -215,7 +228,8 @@ function getInicio() {
       return { id: p.id, nombre: p.nombre, etapas: p.etapas.map(function (e) { return e.id; }), condicion: p.condicion };
     }),
     estados: ESTADOS,
-    preguntasPmo: PREGUNTAS_PMO,
+    preguntasPmo: conOpciones_(PREGUNTAS_PMO),
+    destinos: DESTINOS,
     preguntas: PREGUNTAS_FACTIBILIDAD,
     catalogo: getCatalogo_(),
     solicitudes: listarSolicitudes_(),
@@ -263,7 +277,9 @@ function flagsFila_(r) {
 
 function pasoActualFila_(r) {
   const v = String(r[COL_SOL.ETAPA - 1] || '').trim();
-  return ALIAS_PASO[v] || v;
+  if (v !== PASO_LEGADO_LIBERACIONES) return v;
+  // Solicitud que quedó en "Liberaciones" (versión paralela): T&D va primero, luego Costos
+  return estadoEtapa_(etapa_('TYD'), String(r[COL_SOL.NUMERO - 1]), r) === 'Aprobado' ? 'COSTOS' : 'TYD';
 }
 
 /** Siguiente paso aplicable después de `pasoId`, o null si es el último. */
@@ -301,7 +317,7 @@ function crearSolicitud(datos) {
     const archivo = crearArchivoFactibilidad_(carpeta, {
       numero: numero, proyecto: proyecto, solicitante: solicitante, correo: usuario,
       fecha: ahora, material: mat, respuestas: respuestasArchivo_(respuestas, null),
-      exportacion: exportacion, produccion: produccion
+      exportacion: exportacion, produccion: produccion, destino: v.destino
     });
 
     const fila = new Array(ENC_SOL.length).fill('');
@@ -322,12 +338,13 @@ function crearSolicitud(datos) {
     fila[COL_SOL.CARPETA - 1] = carpeta.getUrl();
     fila[COL_SOL.ACTUALIZADO - 1] = ahora;
     fila[COL_SOL.EXPORTACION - 1] = exportacion;
+    fila[COL_SOL.DESTINO - 1] = v.destino;
     fila[COL_SOL.PRODUCCION - 1] = produccion;
     sh.appendRow(fila);
 
     registrarRespuestasPmo_(numero, respuestas, archivo.getUrl(), ahora);
     registrarHistorial_(numero, 'Solicitud', 'Creada',
-      'Proyecto: ' + proyecto + ' · Exportación: ' + exportacion + ' · Producción: ' + produccion, usuario, ahora);
+      'Proyecto: ' + proyecto + ' · Destino: ' + v.destino + ' · Producción: ' + produccion, usuario, ahora);
     SpreadsheetApp.flush();
 
     return {
@@ -347,15 +364,16 @@ function validarDatos_(datos) {
   const v = {
     proyecto: limpiar_(datos.proyecto),
     solicitante: limpiar_(datos.solicitante),
-    exportacion: limpiar_(datos.exportacion),
+    destino: normalizarDestino_(datos.destino),
     produccion: limpiar_(datos.produccion)
   };
+  v.exportacion = v.destino.indexOf('Exportación') >= 0 ? 'Sí' : 'No';
   if (!v.proyecto) throw new Error('Debes indicar el nombre del proyecto.');
   if (!v.solicitante) throw new Error('Debes indicar el nombre del solicitante.');
-  if (['Sí', 'No'].indexOf(v.exportacion) < 0) throw new Error('Indica si la solicitud es de exportación.');
+  if (!v.destino) throw new Error('Selecciona el destino del producto (Nacional, Exportación o ambos).');
   if (['Sí', 'No'].indexOf(v.produccion) < 0) throw new Error('Indica si la solicitud requiere producción.');
   v.mat = validarMaterial_(datos.material, datos.tipo, datos.subfamilia);
-  v.respuestas = conDestino_(validarRespuestas_(PREGUNTAS_PMO, datos.respuestas || {}, 'Solicitud'), v.exportacion);
+  v.respuestas = conDestino_(validarRespuestas_(PREGUNTAS_PMO, datos.respuestas || {}, 'Solicitud'), v.destino);
   return v;
 }
 
@@ -387,11 +405,11 @@ function editarSolicitud(numero, datos) {
     const antes = {
       Proyecto: r[COL_SOL.PROYECTO - 1], Solicitante: r[COL_SOL.SOLICITANTE - 1],
       Material: textoMaterial_(r[COL_SOL.MATERIAL - 1], r[COL_SOL.TIPO - 1], r[COL_SOL.SUBFAMILIA - 1]),
-      'Exportación': r[COL_SOL.EXPORTACION - 1] || 'No', 'Producción': r[COL_SOL.PRODUCCION - 1] || 'No'
+      'Destino': destinoFila_(r), 'Producción': r[COL_SOL.PRODUCCION - 1] || 'No'
     };
     const despues = {
       Proyecto: v.proyecto, Solicitante: v.solicitante, Material: textoMaterial_(v.mat.d, v.mat.t, v.mat.s),
-      'Exportación': v.exportacion, 'Producción': v.produccion
+      'Destino': v.destino, 'Producción': v.produccion
     };
     const cambios = Object.keys(antes).filter(function (k) { return String(antes[k]) !== String(despues[k]); })
       .map(function (k) { return k + ': ' + antes[k] + ' → ' + despues[k]; });
@@ -407,7 +425,7 @@ function editarSolicitud(numero, datos) {
       numero: numero, proyecto: v.proyecto, solicitante: v.solicitante, correo: r[COL_SOL.CORREO - 1] || usuario,
       fecha: r[COL_SOL.FECHA - 1], editado: ahora, material: v.mat,
       respuestas: respuestasArchivo_(v.respuestas, leerFactibilidad_()[numero]),
-      exportacion: v.exportacion, produccion: v.produccion
+      exportacion: v.exportacion, produccion: v.produccion, destino: v.destino
     });
 
     // Datos de la solicitud
@@ -417,6 +435,7 @@ function editarSolicitud(numero, datos) {
     r[COL_SOL.SOLICITANTE - 1] = seguro_(v.solicitante);
     r[COL_SOL.PROYECTO - 1] = seguro_(v.proyecto);
     r[COL_SOL.EXPORTACION - 1] = v.exportacion;
+    r[COL_SOL.DESTINO - 1] = v.destino;
     r[COL_SOL.PRODUCCION - 1] = v.produccion;
     r[COL_SOL.FACTIBILIDAD - 1] = archivo.getUrl();
     r[COL_SOL.CARPETA - 1] = carpeta.getUrl();
@@ -508,8 +527,9 @@ function responderFactibilidad(numero, entrada) {
     actualizarArchivoFactibilidad_(url, null, {
       numero: numero, proyecto: r[COL_SOL.PROYECTO - 1], solicitante: r[COL_SOL.SOLICITANTE - 1],
       correo: r[COL_SOL.CORREO - 1], fecha: r[COL_SOL.FECHA - 1], material: mat,
-      respuestas: respuestasArchivo_(respuestasPmoGuardadas_(mapa, r[COL_SOL.EXPORTACION - 1]), mapa),
-      exportacion: r[COL_SOL.EXPORTACION - 1] || 'No', produccion: r[COL_SOL.PRODUCCION - 1] || 'No'
+      respuestas: respuestasArchivo_(respuestasPmoGuardadas_(mapa, destinoFila_(r)), mapa),
+      exportacion: r[COL_SOL.EXPORTACION - 1] || 'No', produccion: r[COL_SOL.PRODUCCION - 1] || 'No',
+      destino: destinoFila_(r)
     });
 
     if (estadoEtapa_(tyd, numero, r) === 'Pendiente') {
@@ -734,8 +754,8 @@ function validarRespuestas_(preguntas, entrada, etiqueta) {
     if (valor && p.tipo === 'number' && isNaN(Number(valor.replace(',', '.')))) {
       throw new Error(etiqueta + ': "' + p.texto + '" debe ser numérico.');
     }
-    if (valor && p.tipo === 'select' && p.opciones.indexOf(valor) < 0) {
-      throw new Error(etiqueta + ': respuesta no válida en "' + p.texto + '".');
+    if (valor && (p.tipo === 'select' || p.tipo === 'lista') && opcionesDe_(p).indexOf(valor) < 0) {
+      throw new Error(etiqueta + ': "' + valor + '" no es una opción válida en "' + p.texto + '".');
     }
     return { id: p.id, pregunta: p.texto, respuesta: valor, seccion: p.seccion };
   });
@@ -821,22 +841,28 @@ function respuestasArchivo_(respuestasPmo, mapa) {
 }
 
 /** Respuestas del PMO guardadas, en el formato de validarRespuestas_. */
-function respuestasPmoGuardadas_(mapa, exportacion) {
+function respuestasPmoGuardadas_(mapa, destino) {
   mapa = mapa || {};
   return conDestino_(PREGUNTAS_PMO.map(function (p) {
     return { id: p.id, pregunta: p.texto, respuesta: mapa[p.id] || '', seccion: p.seccion };
-  }), exportacion);
+  }), destino);
 }
 
-/** "¿Destino del Producto?" no se pregunta: se deriva del checkbox de exportación. */
-function conDestino_(respuestas, exportacion) {
-  const lista = respuestas.slice();
-  const i = lista.findIndex(function (r) { return r.id === 'embalajeCuales'; });
-  lista.splice(i + 1, 0, {
-    id: 'destino', pregunta: '¿Destino del Producto?', seccion: S_PMO,
-    respuesta: esSi_(exportacion) ? 'INTERNACIONAL (Exportación)' : 'NACIONAL'
-  });
-  return lista;
+/** Agrega "Destino del producto" (se elige en Datos generales) a las respuestas del PMO. */
+function conDestino_(respuestas, destino) {
+  return [{ id: 'destino', pregunta: 'Destino del producto', seccion: S_PMO, respuesta: destino }].concat(respuestas);
+}
+
+/** Destino como texto: "Nacional", "Exportación" o "Nacional y Exportación". */
+function normalizarDestino_(valor) {
+  const lista = Array.isArray(valor) ? valor.map(limpiar_) : limpiar_(valor).split(/\s*(?:,|\by\b)\s*/);
+  const elegidos = DESTINOS.filter(function (d) { return lista.indexOf(d) >= 0; });
+  return elegidos.join(' y ');
+}
+
+/** Destino guardado en la fila (las solicitudes antiguas sólo tienen la columna Exportación). */
+function destinoFila_(r) {
+  return String(r[COL_SOL.DESTINO - 1] || '').trim() || (esSi_(r[COL_SOL.EXPORTACION - 1]) ? 'Exportación' : 'Nacional');
 }
 
 function nombreFactibilidad_(info) {
@@ -855,7 +881,7 @@ function escribirHoja_(sh, titulo, info, respuestas) {
     ['Material (descripción)', info.material.d],
     ['Tipo de material', info.material.t],
     ['Subfamilia', info.material.s + (info.material.sn ? ' — ' + info.material.sn : '')],
-    ['Destino', esSi_(info.exportacion) ? 'Exportación' : 'Nacional'],
+    ['Destino', info.destino || (esSi_(info.exportacion) ? 'Exportación' : 'Nacional')],
     ['¿Requiere producción?', info.produccion],
     ['', ''],
     ['Pregunta', 'Respuesta']
@@ -927,6 +953,7 @@ function listarSolicitudes_() {
         estado: String(r[COL_SOL.ESTADO - 1]),
         etapaActual: pasoActual,
         exportacion: flags.exportacion,
+        destino: destinoFila_(r),
         produccion: flags.produccion,
         fecha: fecha_(r[COL_SOL.FECHA - 1]),
         actualizado: fecha_(r[COL_SOL.ACTUALIZADO - 1]),
