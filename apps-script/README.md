@@ -3,11 +3,13 @@
 Web App que gestiona el flujo **lineal**
 
 ```
-Solicitud → PMO → T&D → Costos → Planificación → Producción* → Operaciones → Operaciones Portuarias*
+Solicitud → PMO → T&D → Costos → Liberación PMO → Operaciones Portuarias* → Planificación → Producción → Codificación → Operaciones
 ```
 
-- \* **Producción** sólo si la solicitud marca *¿Requiere producción? = Sí*.
-- \* **Operaciones Portuarias** (hoja `Exportacion`) sólo si el *Destino del producto* incluye Exportación.
+- **Liberación PMO**: con el OK de T&D y Costos, la solicitud vuelve al PMO, que revisa la factibilidad,
+  agrega el **Empaquetado** (obligatorio) y la libera.
+- \* **Operaciones Portuarias** (hoja `Exportacion`) valida el PAK; sólo si el *Destino* incluye Exportación.
+- **Planificación** visualiza la solicitud y da *OK*, *Pendiente* o *Rechazado*.
 
 Todo se registra en la planilla *Tableros*.
 
@@ -52,10 +54,18 @@ Todo se registra en la planilla *Tableros*.
   la solicitud **no se guarda**. Se valida en la interfaz (listas en cascada) y nuevamente en el servidor.
   Si se modifica `Reglas`, ejecutar `refrescarCatalogo` (o esperar 10 min de caché).
 - **Número de solicitud** correlativo: `SOL-0001`, `SOL-0002`, …
-- **Solicitud del PMO**: además de proyecto, solicitante, material (Reglas), destino y producción, el PMO
-  responde *Familia, Sustrato, Espesor (mm), Ancho (mm), Largo (mm), Diseño, Textura, Acabado y Tipo de
-  Producto* (`PREGUNTAS_PMO`). Espesor, Ancho, Largo y Diseño se buscan escribiendo en el catálogo y el valor
-  debe existir en `Catalogos.gs`; el resto son listas.
+- **Solicitud del PMO**: proyecto, solicitante, destino, *¿Requiere embalaje especial?*, material (Reglas) y
+  *Familia, Sustrato, Espesor, Ancho, Largo, Diseño, Textura, Acabado, Tipo de Producto* y *Empaquetado*
+  (`PREGUNTAS_PMO`).
+  - **Familia, Sustrato y Acabado salen de la hoja Reglas** según el material elegido: Familia = columnas C–D,
+    Acabado = columnas J–K (sólo los acabados de ese material), Sustrato según el tipo de material
+    (Z1xx = PB, Z8xx = MDP, Z2xx = MDF).
+  - Espesor, Ancho, Largo y Diseño se buscan en `Catalogos.gs`; Empaquetado es opcional al crear y
+    obligatorio en la Liberación PMO.
+- **Archivos y fotos**: el PMO (al crear/editar o en cualquier momento), T&D (al responder la factibilidad
+  o en su etapa) y Costos (en su etapa) pueden adjuntar archivos de hasta 20 MB. Se guardan en
+  `<carpeta del proyecto>/Adjuntos`, se registran en la hoja `Adjuntos` y se ven en la tarjeta de la
+  solicitud en todas las áreas (las fotos con miniatura).
 - **Destino del producto**: combo con checkboxes *Nacional* y *Exportación* (una o ambas). Si incluye
   Exportación se agrega Operaciones Portuarias. Se guarda en la columna *Destino* de `Solicitudes PMO`.
 - **Factibilidad técnica (T&D)**: cuando el PMO aprueba, la solicitud pasa a T&D, que la selecciona y usa
@@ -80,13 +90,14 @@ Todo se registra en la planilla *Tableros*.
 
   | Etapa | Responsable |
   |---|---|
-  | PMO (crea y aprueba) | jose.ortiz@masisa.com |
+  | PMO (crea, aprueba y libera) | jose.ortiz@masisa.com |
   | T&D (responde la factibilidad) | **por definir** |
   | Costos | giovanna.espinoza@masisa.com |
-  | Planificación | codificacion.corporativa@masisa.com |
-  | Producción (si aplica) | ignacio.ortiznavarrete@gmail.com |
-  | Operaciones | ramiro.gonzalez@masisa.com |
   | Operaciones Portuarias (si es exportación) | **por definir** |
+  | Planificación | codificacion.corporativa@masisa.com |
+  | Producción | ignacio.ortiznavarrete@gmail.com |
+  | Codificación | codificacion.corporativa@masisa.com |
+  | Operaciones | ramiro.gonzalez@masisa.com |
 
   Sólo el responsable puede cambiar el estado (*Pendiente, En revisión, Aprobado, Rechazado*) y
   comentar, y sólo cuando la solicitud está en su etapa. Al **aprobar** pasa a la siguiente etapa

@@ -51,7 +51,7 @@
     return s.etapaActual === etapa(id).paso && st.aplica && st.estado !== 'Aprobado';
   }
   function etiquetaCondicion(c) {
-    return c === 'exportacion' ? 'Si incluye exportación' : c === 'produccion' ? 'Si requiere producción' : '';
+    return c === 'exportacion' ? 'Si incluye exportación' : '';
   }
   function esMio(id) { return APP.data.roles.indexOf(id) >= 0; }
   function nombreDesdeCorreo(email) {
@@ -216,7 +216,14 @@
         (previo(p.depende.id) === p.depende.valor ? '' : ' hidden') : '';
       const actual = previo(p.id);
       let control;
-      if (p.tipo === 'select') {
+      if (p.tipo === 'derivado') {
+        control = '<input class="input derivado" name="f_' + p.id + '" value="' + esc(actual) + '" readonly tabindex="-1" placeholder="Se completa con el material">' +
+          '<span class="hint">Según la hoja Reglas para el material elegido</span>';
+      } else if (p.tipo === 'acabado') {
+        control = '<select class="select" name="f_' + p.id + '" disabled>' +
+          (actual ? '<option selected>' + esc(actual) + '</option>' : '<option value="">Primero elige el material</option>') + '</select>' +
+          '<span class="hint">Sólo los acabados que Reglas asocia al material</span>';
+      } else if (p.tipo === 'select') {
         control = '<select class="select" name="f_' + p.id + '"><option value="">Selecciona…</option>' +
           p.opciones.map(function (o) { return '<option' + (actual === o ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>';
       } else if (p.tipo === 'lista') {
@@ -307,9 +314,8 @@
             }).join('') + '</div>' +
           '</details>' +
           '<span class="hint">Marca una o ambas opciones.</span></div>' +
-        '<div class="field"><label>¿Requiere producción? <span class="req">*</span></label>' +
-          '<select class="select" name="produccion">' + opcionesSiNo(ed ? (sol.produccion ? 'Sí' : 'No') : '') + '</select>' +
-          '<span class="hint">Si es Sí, se agrega Producción antes de Operaciones.</span></div>' +
+        '<div class="field"><label>¿Requiere embalaje especial? <span class="req">*</span></label>' +
+          '<select class="select" name="embalaje">' + opcionesSiNo(ed ? sol.embalaje : '') + '</select></div>' +
         '<div class="route" data-ruta></div>' +
       '</div>' +
 
@@ -327,6 +333,9 @@
       '</div>' +
 
       preguntas +
+
+      '<div class="section-title">Archivos y fotos</div>' +
+      adjuntarHtml('PMO') +
 
       '<div class="actions">' +
         (ed ? '<button type="button" class="btn btn-ghost" data-cancelar>Cancelar</button>' +
@@ -387,6 +396,16 @@
       match.classList.toggle('show', !!fila);
       if (fila) match.querySelector('span').textContent =
         'Combinación válida: ' + fila.d + ' · ' + fila.t + ' · ' + fila.s + (fila.sn ? ' (' + fila.sn + ')' : '');
+      // Familia, Sustrato y Acabado según Reglas
+      form.elements.f_familia.value = fila ? fila.fam : '';
+      form.elements.f_sustrato.value = fila ? sustratoDe(fila.t) : '';
+      const selAc = form.elements.f_acabado;
+      const previo = selAc.value;
+      const acabados = fila ? fila.acabados : [];
+      selAc.innerHTML = '<option value="">' + (fila ? (acabados.length ? 'Selecciona el acabado…' : 'Sin acabado en Reglas') : 'Primero elige el material') + '</option>' +
+        acabados.map(function (a) { return '<option' + (a === previo ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('');
+      selAc.disabled = !acabados.length;
+      if (acabados.length === 1) selAc.value = acabados[0];
     }
 
     inMat.addEventListener('change', onMaterial);
@@ -395,7 +414,7 @@
     selSub.addEventListener('change', onSub);
     function onRuta() {
       const destinos = destinosMarcados(form);
-      const flags = { exportacion: destinos.indexOf('Exportación') >= 0, produccion: form.elements.produccion.value === 'Sí' };
+      const flags = { exportacion: destinos.indexOf('Exportación') >= 0 };
       form.querySelector('[data-multi-txt]').textContent = destinos.length === 2 ? 'Nacional y Exportación (ambos)' :
         destinos.length ? destinos[0] : 'Selecciona…';
       const pasos = APP.data.pasos.filter(function (p) { return !p.condicion || flags[p.condicion]; }).map(function (p) {
@@ -404,7 +423,6 @@
       form.querySelector('[data-ruta]').innerHTML = '<b>Recorrido:</b> Solicitud → ' + pasos.map(esc).join(' → ');
     }
     form.querySelectorAll('input[name=destino]').forEach(function (c) { c.addEventListener('change', onRuta); });
-    form.elements.produccion.addEventListener('change', onRuta);
     form.addEventListener('reset', function () { setTimeout(onRuta, 0); });
     onRuta();
     form.addEventListener('reset', function () { setTimeout(onMaterial, 0); });
@@ -416,6 +434,7 @@
       onMaterial();
       selTipo.value = sol.tipo; onTipo();
       selSub.value = sol.subfamilia; onSub();
+      if (sol.factibilidad.acabado) form.elements.f_acabado.value = sol.factibilidad.acabado;
     }
   }
 
@@ -431,7 +450,7 @@
       tipo: el.tipo.value,
       subfamilia: el.subfamilia.value,
       destino: destinosMarcados(form),
-      produccion: el.produccion.value,
+      embalaje: el.embalaje.value,
       respuestas: {}
     };
 
@@ -441,7 +460,7 @@
     function marcar(control, etiqueta) { control.classList.add('invalid'); faltan.push(etiqueta); }
     if (!datos.proyecto.trim()) marcar(el.proyecto, 'Proyecto');
     if (!datos.solicitante.trim()) marcar(el.solicitante, 'Solicitante');
-    if (!datos.produccion) marcar(el.produccion, '¿Requiere producción?');
+    if (!datos.embalaje) marcar(el.embalaje, '¿Requiere embalaje especial?');
     if (!datos.destino.length) marcar(form.querySelector('[data-multi-txt]'), 'Destino del producto');
     const valido = APP.data.catalogo.some(function (x) {
       return norm(x.d) === norm(datos.material) && x.t === datos.tipo && x.s === datos.subfamilia;
@@ -452,6 +471,9 @@
       if (!datos.subfamilia) el.subfamilia.classList.add('invalid');
     }
     recolectar(form, APP.data.preguntasPmo, datos.respuestas, marcar);
+    const archivos = archivosDe(form);
+    const grande = archivos.filter(function (f) { return f.size > APP.data.maxAdjuntoMb * 1024 * 1024; })[0];
+    if (grande) faltan.push('"' + grande.name + '" supera ' + APP.data.maxAdjuntoMb + ' MB');
     if (faltan.length) {
       toast('Revisa los campos: ' + faltan.join(', '), 'bad');
       const primero = form.querySelector('.invalid');
@@ -464,14 +486,17 @@
       cargando(btn, true, 'Guardando…');
       google.script.run
         .withSuccessHandler(function (lista) {
-          document.getElementById('modal').hidden = true;
-          APP.data.solicitudes = lista;
-          const s = lista.filter(function (x) { return x.numero === num; })[0];
-          const pend = s ? APP.data.etapas.filter(function (e) { return pendienteEn(s, e.id); }) : [];
-          if (APP.vista !== 'SOLICITUD' && pend.length) APP.vista = pend[0].id;
-          APP.filtro = 'etapa'; APP.foco = num;
-          render();
-          toast(num + ' actualizada' + (s ? ' · ' + s.estado : ''), 'ok');
+          subirArchivos(num, 'PMO', archivos, function () {
+            document.getElementById('modal').hidden = true;
+            APP.data.solicitudes = lista;
+            agregarAdjuntosLocales(num);
+            const s = lista.filter(function (x) { return x.numero === num; })[0];
+            const pend = s ? APP.data.etapas.filter(function (e) { return pendienteEn(s, e.id); }) : [];
+            if (APP.vista !== 'SOLICITUD' && pend.length) APP.vista = pend[0].id;
+            APP.filtro = 'etapa'; APP.foco = num;
+            render();
+            toast(num + ' actualizada' + (s ? ' · ' + s.estado : ''), 'ok');
+          }, btn);
         })
         .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
         .editarSolicitud(num, datos);
@@ -481,14 +506,107 @@
     cargando(btn, true, 'Creando solicitud…');
     google.script.run
       .withSuccessHandler(function (res) {
-        cargando(btn, false);
-        APP.data.solicitudes = res.solicitudes;
-        form.reset();
-        render();
-        modalExito(res);
+        subirArchivos(res.numero, 'PMO', archivos, function () {
+          cargando(btn, false);
+          APP.data.solicitudes = res.solicitudes;
+          agregarAdjuntosLocales(res.numero);
+          form.reset();
+          render();
+          modalExito(res);
+        }, btn);
       })
       .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
       .crearSolicitud(datos);
+  }
+
+  /* ---------- Adjuntos ---------- */
+
+  /** Selector de archivos y fotos (se suben al guardar). */
+  function adjuntarHtml(etapaId) {
+    return '<div class="files" data-files>' +
+      '<label class="files-drop"><input type="file" name="adjuntos" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip">' +
+        '<span class="files-icon" aria-hidden="true">📎</span>' +
+        '<span><b>Adjuntar archivos o fotos</b><small>Hasta ' + APP.data.maxAdjuntoMb + ' MB por archivo · quedan visibles para todas las áreas</small></span>' +
+      '</label>' +
+      '<ul class="files-list" data-files-list></ul>' +
+    '</div>';
+  }
+
+  function archivosDe(form) {
+    const input = form.querySelector('input[name=adjuntos]');
+    return input ? Array.prototype.slice.call(input.files) : [];
+  }
+
+  // Muestra los archivos elegidos
+  document.addEventListener('change', function (ev) {
+    if (ev.target.name !== 'adjuntos') return;
+    const lista = ev.target.closest('[data-files]').querySelector('[data-files-list]');
+    lista.innerHTML = Array.prototype.map.call(ev.target.files, function (f) {
+      return '<li>' + (f.type.indexOf('image/') === 0 ? '🖼️ ' : '📄 ') + esc(f.name) +
+        ' <small>' + (f.size / 1024 / 1024).toFixed(1) + ' MB</small></li>';
+    }).join('');
+  });
+
+  APP.adjuntosNuevos = {};
+
+  /** Sube los archivos uno por uno a la carpeta del proyecto y luego llama a `listo`. */
+  function subirArchivos(num, etapaId, archivos, listo, btn) {
+    if (!archivos.length) { listo(); return; }
+    let i = 0;
+    function siguiente() {
+      if (i >= archivos.length) { toast(archivos.length + ' archivo(s) adjuntado(s) a ' + num, 'ok'); listo(); return; }
+      const f = archivos[i++];
+      if (btn) btn.innerHTML = '<span class="spinner"></span>Subiendo ' + i + ' de ' + archivos.length + '…';
+      const lector = new FileReader();
+      lector.onload = function () {
+        google.script.run
+          .withSuccessHandler(function (adj) {
+            (APP.adjuntosNuevos[num] = APP.adjuntosNuevos[num] || []).push(adj);
+            siguiente();
+          })
+          .withFailureHandler(function (err) { errorToast(err); siguiente(); })
+          .subirAdjunto(num, etapaId, { nombre: f.name, tipo: f.type, datos: String(lector.result).split(',')[1] || '' });
+      };
+      lector.onerror = function () { toast('No se pudo leer ' + f.name, 'bad'); siguiente(); };
+      lector.readAsDataURL(f);
+    }
+    siguiente();
+  }
+
+  /** Agrega a la solicitud los adjuntos recién subidos (sin recargar todo). */
+  function agregarAdjuntosLocales(num) {
+    const nuevos = APP.adjuntosNuevos[num];
+    if (!nuevos) return;
+    const s = APP.data.solicitudes.filter(function (x) { return x.numero === num; })[0];
+    if (s) nuevos.forEach(function (a) {
+      if (!s.adjuntos.some(function (b) { return b.id === a.id; })) s.adjuntos.push(a);
+    });
+    delete APP.adjuntosNuevos[num];
+  }
+
+  /** Etapa con la que el usuario adjunta en esta solicitud (o '' si no puede). */
+  function etapaAdjuntoPara(s, vista) {
+    const permitidas = APP.data.etapasAdjuntos;
+    if (permitidas.indexOf(vista) >= 0 && vista !== 'PMO' && esMio(vista) && pendienteEn(s, vista)) return vista;
+    if (esMio('PMO')) return 'PMO';
+    return permitidas.filter(function (id) { return id !== 'PMO' && esMio(id) && pendienteEn(s, id); })[0] || '';
+  }
+
+  function adjuntosHtml(s) {
+    if (!s.adjuntos.length) return '';
+    return '<div class="adjuntos"><div class="adjuntos-title">📎 Archivos y fotos (' + s.adjuntos.length + ')</div><div class="adjuntos-grid">' +
+      s.adjuntos.map(function (a) {
+        const img = String(a.tipo).indexOf('image/') === 0;
+        return '<a class="adj" target="_blank" href="' + esc(a.url) + '" title="' + esc(a.nombre + ' · ' + a.usuario + ' · ' + a.fecha) + '">' +
+          (img ? '<img loading="lazy" alt="" src="https://drive.google.com/thumbnail?id=' + encodeURIComponent(a.id) + '&sz=w240">'
+               : '<span class="adj-ico">📄</span>') +
+          '<span class="adj-nom">' + esc(a.nombre) + '</span><span class="adj-et">' + esc(a.etapa) + '</span></a>';
+      }).join('') + '</div></div>';
+  }
+
+  function sustratoDe(t) {
+    t = String(t || '').toUpperCase();
+    return /^Z1/.test(t) ? 'PB' : /^Z8/.test(t) ? 'MDP' : /^Z2/.test(t) ? 'MDF' : 'OTRO SUSTRATO';
   }
 
   function modalExito(res) {
@@ -558,6 +676,7 @@
       '</div>' +
       '<form class="card-body" id="form-tyd" data-num="' + esc(s.numero) + '" autocomplete="off" novalidate>' +
         preguntasHtml(APP.data.preguntas, s.factibilidad) +
+        '<div class="section-title">Archivos y fotos de T&D</div>' + adjuntarHtml('TYD') +
         '<div class="actions"><button type="button" class="btn btn-ghost" data-cancelar>Cancelar</button>' +
         '<button type="submit" class="btn btn-primary">Guardar factibilidad</button></div>' +
       '</form></div>';
@@ -573,6 +692,7 @@
       form.querySelectorAll('.invalid').forEach(function (x) { x.classList.remove('invalid'); });
       const respuestas = {};
       recolectar(form, APP.data.preguntas, respuestas, function (c, t) { c.classList.add('invalid'); faltan.push(t); });
+      const archivos = archivosDe(form);
       if (faltan.length) {
         toast('Faltan respuestas: ' + faltan.join(', '), 'bad');
         form.querySelector('.invalid').focus();
@@ -582,11 +702,14 @@
       cargando(btn, true, 'Guardando…');
       google.script.run
         .withSuccessHandler(function (lista) {
-          m.hidden = true;
-          APP.data.solicitudes = lista;
-          APP.foco = num;
-          render();
-          toast(num + ': factibilidad guardada en el archivo', 'ok');
+          subirArchivos(num, 'TYD', archivos, function () {
+            m.hidden = true;
+            APP.data.solicitudes = lista;
+            agregarAdjuntosLocales(num);
+            APP.foco = num;
+            render();
+            toast(num + ': factibilidad guardada en el archivo', 'ok');
+          }, btn);
         })
         .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
         .responderFactibilidad(num, respuestas);
@@ -662,6 +785,21 @@
     return '<div class="tl">' + html + '</div>';
   }
 
+  function opcionesPmo(id) {
+    const p = APP.data.preguntasPmo.filter(function (x) { return x.id === id; })[0];
+    return p ? p.opciones || [] : [];
+  }
+
+  /** Respuestas guardadas como lista clave/valor (visible para todas las áreas). */
+  function resumenHtml(titulo, preguntas, valores) {
+    const items = preguntas.map(function (p) {
+      const v = valores[p.id];
+      if (!v || v === 'N/A') return '';
+      return '<div class="kv"><span>' + esc(p.texto) + '</span><b>' + esc(v) + '</b></div>';
+    }).join('');
+    return items ? '<div class="section-title">' + esc(titulo) + '</div><div class="kvs">' + items + '</div>' : '';
+  }
+
   function tarjeta(s, vista) {
     const tl = miniTimeline(s);
 
@@ -672,6 +810,8 @@
       (esMio('PMO') ? '<button class="btn btn-ghost btn-sm" data-editar="' + esc(s.numero) + '">✎ Editar solicitud</button>' : '') +
       (esMio('TYD') && pendienteEn(s, 'TYD') ? '<button class="btn btn-primary btn-sm" data-factibilidad="' + esc(s.numero) + '">' +
         (s.tydRespondida ? '📝 Actualizar factibilidad' : '📝 Responder factibilidad') + '</button>' : '') +
+      (etapaAdjuntoPara(s, vista) ? '<label class="btn btn-ghost btn-sm">📎 Adjuntar' +
+        '<input type="file" multiple hidden data-subir="' + esc(s.numero) + '" data-subir-etapa="' + esc(etapaAdjuntoPara(s, vista)) + '"></label>' : '') +
       '</div>';
 
     const puedeActuar = APP.vista !== 'SOLICITUD' && pendienteEn(s, vista) && esMio(vista);
@@ -688,9 +828,17 @@
         (vista === 'TYD' && !s.tydRespondida ? '<div class="notice warn" style="margin-bottom:10px">Para aprobar, primero responde la factibilidad técnica (botón <b>📝 Responder factibilidad</b>).</div>' : '') +
         '<div class="act-title">✎ Actualizar etapa ' + esc(etapa(vista).nombre) + '</div>' +
         '<div class="fields">' +
+          (vista === 'LIBERACION_PMO' ?
+            '<div class="field full"><div class="notice">Revisa la factibilidad de T&D (en <b>Detalle</b> o en 📄 Factibilidad) y la aprobación de Costos. ' +
+              'Al liberar, la solicitud pasa a ' + esc(sig ? sig.nombre : 'la siguiente etapa') + '.</div></div>' +
+            '<div class="field full"><label>Empaquetado <span class="req">*</span></label><select class="select" name="empaquetado">' +
+              '<option value="">Selecciona…</option>' + opcionesPmo('empaquetado').map(function (o) {
+                return '<option' + (s.factibilidad.empaquetado === o ? ' selected' : '') + '>' + esc(o) + '</option>';
+              }).join('') + '</select><span class="hint">Obligatorio para liberar. Operaciones Portuarias valida el PAK.</span></div>' : '') +
           '<div class="field"><label>Estado</label><select class="select" name="estado">' +
-            APP.data.estados.map(function (e) {
-              return '<option' + ((st.estado || 'Pendiente') === e ? ' selected' : '') + '>' + esc(e) + '</option>';
+            etapa(vista).estados.map(function (e) {
+              const txt = e === 'Aprobado' ? (vista === 'LIBERACION_PMO' ? 'Liberar (Aprobado)' : vista === 'PLANIFICACION' ? 'OK (Aprobado)' : e) : e;
+              return '<option value="' + esc(e) + '"' + ((st.estado || 'Pendiente') === e ? ' selected' : '') + '>' + esc(txt) + '</option>';
             }).join('') + '</select>' +
             '<span class="hint">' + (otras.length ? 'Al aprobar, espera la liberación de ' +
               esc(otras.map(function (id) { return etapa(id).nombre; }).join(', ')) + '.' :
@@ -730,12 +878,16 @@
           '<span>' + esc(s.fecha) + '</span>' +
           '<span class="tag">' + esc(s.destino) + '</span>' +
           '<span class="tag ' + (s.tydRespondida ? 'ok' : 'warn') + '">Factibilidad T&D: ' + (s.tydRespondida ? 'respondida' : 'pendiente') + '</span>' +
-          (s.produccion ? '<span class="tag">Producción</span>' : '') +
+          (s.embalaje ? '<span class="tag">Embalaje especial: ' + esc(s.embalaje) + '</span>' : '') +
+          (s.factibilidad.empaquetado ? '<span class="tag ok">Empaquetado: ' + esc(s.factibilidad.empaquetado) + '</span>' : '') +
         '</div></div>' +
         '<span class="pill ' + clasePill(s.estado) + '">' + esc(s.estado) + '</span>' +
       '</div>' +
-      tl + accion + links +
-      '<details class="more"><summary>Detalle y comentarios</summary>' +
+      tl + accion + adjuntosHtml(s) + links +
+      '<details class="more"><summary>Detalle, solicitud, factibilidad y comentarios</summary>' +
+        resumenHtml('Solicitud PMO', APP.data.preguntasPmo, s.factibilidad) +
+        (s.tydRespondida ? resumenHtml('Factibilidad T&D · ' + s.tydPor + ' · ' + s.tydFecha, APP.data.preguntas, s.factibilidad) :
+          '<p class="hint">Factibilidad T&D: pendiente.</p>') +
         (notas ? '<div class="stage-notes">' + notas + '</div>' : '') + historial +
       '</details>' +
       '</article>';
@@ -782,12 +934,34 @@
     }, 250);
   });
 
+  // Adjuntar desde la tarjeta
+  main.addEventListener('change', function (ev) {
+    const input = ev.target.closest('input[data-subir]');
+    if (!input || !input.files.length) return;
+    const num = input.dataset.subir;
+    const archivos = Array.prototype.slice.call(input.files);
+    const grande = archivos.filter(function (f) { return f.size > APP.data.maxAdjuntoMb * 1024 * 1024; })[0];
+    if (grande) { toast('"' + grande.name + '" supera ' + APP.data.maxAdjuntoMb + ' MB', 'bad'); input.value = ''; return; }
+    toast('Subiendo ' + archivos.length + ' archivo(s)…');
+    subirArchivos(num, input.dataset.subirEtapa, archivos, function () {
+      agregarAdjuntosLocales(num);
+      APP.foco = num;
+      render();
+    });
+  });
+
   main.addEventListener('submit', function (ev) {
     const form = ev.target.closest('form.act');
     if (!form) return;
     ev.preventDefault();
     const estado = form.elements.estado.value;
     const comentario = form.elements.comentario.value;
+    if (form.elements.empaquetado && estado === 'Aprobado' && !form.elements.empaquetado.value) {
+      form.elements.empaquetado.classList.add('invalid');
+      form.elements.empaquetado.focus();
+      toast('Indica el Empaquetado para liberar la solicitud.', 'bad');
+      return;
+    }
     if (estado === 'Rechazado' && !comentario.trim()) {
       form.elements.comentario.classList.add('invalid');
       form.elements.comentario.focus();
@@ -805,6 +979,7 @@
         toast(num + ': estado actualizado a "' + estado + '"', 'ok');
       })
       .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
-      .actualizarEtapa(num, form.dataset.etapa, estado, comentario);
+      .actualizarEtapa(num, form.dataset.etapa, estado, comentario,
+        { empaquetado: form.elements.empaquetado ? form.elements.empaquetado.value : '' });
   });
 </script>

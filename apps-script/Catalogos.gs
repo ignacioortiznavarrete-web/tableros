@@ -155,5 +155,13 @@ const CATALOGOS = {
     "CH1 - Chapa 1 Cara", "CH2 - Chapa 2 Cara", "CHR - Enchapado Ranurado", "LL - Lijado",
     "LS - Lijado Sin Lijar", "ME1 - Melamina 1 Cara", "ME2 - Melamina 2 Cara", "PIN - Pintado",
     "PIR - Pintado Ranurado", "SS - Sin Lijar", "MC1 - Micro Ripado 1 Cara", "MR1 - Ripado 1 Cara"
+  ],
+  // Empaquetado (17)
+  empaquetado: [
+    "EC / Exportación Cliente", "EE / Exportación Embalaje Especial", "EH / Exportación Horizontal",
+    "EL / Exportación Lateral (EV-EC)", "EP / Exportación Trineo-Patín", "ER / Exportación Reclasificado",
+    "ET / Exportación Taco Continuo", "EV / Exportación Vertical", "IH / Importación Horizontal",
+    "IV / Importación Vertical", "NC / Nacional Cliente", "NH / Nacional Horizontal", "NM / Nacional Masisa",
+    "NP / Nacional Pedido", "NS / Nacional Sodimac", "NV / Nacional Vertical", "RH / Reclasificado Horizontal"
   ]
 };
