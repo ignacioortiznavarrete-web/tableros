@@ -80,12 +80,12 @@ Todo se registra en la planilla *Tableros*.
 - **Hojas de respuestas en la planilla** (una fila por solicitud, una columna por pregunta):
   `Respuestas PMO` (preguntas del PMO) y `Factibilidad` (respuestas de T&D, con
   *Respondida por (T&D)* y *Fecha respuesta (T&D)*).
-  - *Pendiente*: los campos en amarillo de ambas hojas (Familia, Sustrato, Espesor, Ancho, Largo, Diseño,
-    Textura, Acabado, Tipo de producto, Tipo de material, Subfamilia, Emisión, Terminación, 1 o 2 caras)
-    se buscarán en catálogos en una etapa posterior.
-- **Hojas**: la solicitud se guarda en `Solicitudes PMO` (columnas *Exportación* y *Requiere producción*
-  al final); cada etapa escribe su fila en `Costos`, `T&D`, `Planificacion`, `Produccion`,
-  `Operaciones` y `Exportacion`; todos los movimientos quedan en `Historial`.
+  - *Pendiente*: los campos en amarillo de la hoja de factibilidad (Tipo de material, Familia, Subfamilia,
+    Emisión, Terminación, 1 o 2 caras, Diseño, Espesor, Ancho, Largo) se buscarán en catálogos más adelante.
+- **Hojas**: la solicitud se guarda en `Solicitudes PMO` (al final: *Exportación*, *Destino* y
+  *Requiere embalaje especial*); cada etapa escribe su fila en `T&D`, `Costos`, `Liberacion PMO`,
+  `Exportacion`, `Planificacion`, `Produccion`, `Codificacion` y `Operaciones` (se crean solas si faltan);
+  los adjuntos quedan en `Adjuntos` y todos los movimientos en `Historial`.
 - **Permisos por etapa** (`ETAPAS` en `Code.gs`):
 
   | Etapa | Responsable |
