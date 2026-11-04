@@ -33,7 +33,8 @@ const CONFIG = {
     FACTIBILIDAD: 'Factibilidad',        // respuestas de T&D
     RESPUESTAS_PMO: 'Respuestas PMO',     // respuestas del PMO
     HISTORIAL: 'Historial',
-    ADJUNTOS: 'Adjuntos'
+    ADJUNTOS: 'Adjuntos',
+    CODIGOS: 'Codigos'                    // una fila por código solicitado
   },
   // Rol Administrador: puede crear, editar y cambiar el estado en TODAS las etapas
   // (útil para probar el flujo completo). Quitar el correo al pasar a producción.
@@ -83,7 +84,8 @@ const ENC_TYD_POR = 'Respondida por (T&D)';
 const ENC_TYD_FECHA = 'Fecha respuesta (T&D)';
 
 /**
- * Preguntas que responde el PMO al crear la solicitud (hoja "PMO" de la planilla).
+ * Preguntas que responde el PMO POR CADA CÓDIGO solicitado (hoja "PMO" de la planilla).
+ * Una solicitud puede pedir varios códigos (hasta MAX_CODIGOS), cada uno con su material.
  *   tipo 'lista' = búsqueda en un catálogo de Catalogos.gs (`catalogo`); el valor debe existir en él.
  */
 const S_PMO = 'Solicitud PMO';
@@ -189,14 +191,18 @@ const COL_SOL = {
   NUMERO: 1, MATERIAL: 2, FACTIBILIDAD: 3, GRIFFING: 4, ESTADO: 5, SOLICITANTE: 6,
   PROYECTO: 7, TIPO: 8, SUBFAMILIA: 9, FECHA: 10, ETAPA: 11, ESTADO_PMO: 12,
   COMENTARIO_PMO: 13, CORREO: 14, CARPETA: 15, ACTUALIZADO: 16, EXPORTACION: 17, PRODUCCION: 18, DESTINO: 19,
-  EMBALAJE: 20
+  EMBALAJE: 20, CODIGOS: 21
 };
 const ENC_SOL = [
   'Numero de solicitud', 'Material', 'Factibilidad', 'Griffing', 'Estado', 'Solicitante',
   'Proyecto', 'Tipo Material', 'Subfamilia', 'Fecha solicitud', 'Etapa actual', 'Estado PMO',
   'Comentario PMO', 'Correo solicitante', 'Carpeta proyecto', 'Última actualización',
-  'Exportación', 'Requiere producción', 'Destino', 'Requiere embalaje especial'
+  'Exportación', 'Requiere producción', 'Destino', 'Requiere embalaje especial', 'Cantidad de códigos'
 ];
+
+/** Hoja Codigos: columnas fijas + una por cada pregunta del PMO. */
+const ENC_CODIGOS_BASE = ['Solicitud', 'Código', 'Material', 'Tipo Material', 'Subfamilia'];
+const MAX_CODIGOS = 20;
 
 const ENC_ADJUNTOS = ['Fecha', 'Numero de solicitud', 'Etapa', 'Nombre', 'Tipo', 'Link', 'Id', 'Usuario'];
 
@@ -237,6 +243,7 @@ function getInicio() {
       return { id: p.id, nombre: p.nombre, etapas: p.etapas.map(function (e) { return e.id; }), condicion: p.condicion };
     }),
     estados: ESTADOS,
+    maxCodigos: MAX_CODIGOS,
     preguntasPmo: conOpciones_(PREGUNTAS_PMO),
     destinos: DESTINOS,
     etapasAdjuntos: ETAPAS_ADJUNTOS,
@@ -327,7 +334,7 @@ function crearSolicitud(datos) {
     const carpeta = carpetaProyecto_(solicitante, proyecto);
     const archivo = crearArchivoFactibilidad_(carpeta, {
       numero: numero, proyecto: proyecto, solicitante: solicitante, correo: usuario,
-      fecha: ahora, material: mat, respuestas: respuestasArchivo_(respuestas, null),
+      fecha: ahora, material: mat, respuestas: respuestasArchivo_(respuestas, null), codigos: v.codigos,
       exportacion: exportacion, embalaje: v.embalaje, destino: v.destino
     });
 
@@ -352,11 +359,14 @@ function crearSolicitud(datos) {
     fila[COL_SOL.DESTINO - 1] = v.destino;
     fila[COL_SOL.EMBALAJE - 1] = v.embalaje;
     fila[COL_SOL.PRODUCCION - 1] = produccion;
+    fila[COL_SOL.CODIGOS - 1] = v.codigos.length;
     sh.appendRow(fila);
 
     registrarRespuestasPmo_(numero, respuestas, archivo.getUrl(), ahora);
+    registrarCodigos_(numero, v.codigos);
     registrarHistorial_(numero, 'Solicitud', 'Creada',
-      'Proyecto: ' + proyecto + ' · Destino: ' + v.destino + ' · Embalaje especial: ' + v.embalaje, usuario, ahora);
+      'Proyecto: ' + proyecto + ' · ' + v.codigos.length + ' código(s) · Destino: ' + v.destino +
+      ' · Embalaje especial: ' + v.embalaje, usuario, ahora);
     SpreadsheetApp.flush();
 
     return {
@@ -385,18 +395,40 @@ function validarDatos_(datos) {
   if (!v.solicitante) throw new Error('Debes indicar el nombre del solicitante.');
   if (!v.destino) throw new Error('Selecciona el destino del producto (Nacional, Exportación o ambos).');
   if (['Sí', 'No'].indexOf(v.embalaje) < 0) throw new Error('Indica si la solicitud requiere embalaje especial.');
-  v.mat = validarMaterial_(datos.material, datos.tipo, datos.subfamilia);
-  // Familia, Sustrato y Acabado deben corresponder al material según Reglas
-  const entrada = Object.assign({}, datos.respuestas || {});
-  entrada.familia = v.mat.fam;
-  entrada.sustrato = sustratoDe_(v.mat);
-  if (v.mat.acabados.length === 1) entrada.acabado = v.mat.acabados[0];
-  if (v.mat.acabados.length && entrada.acabado && v.mat.acabados.indexOf(String(entrada.acabado).trim()) < 0) {
-    throw new Error('El acabado "' + entrada.acabado + '" no corresponde a ' + v.mat.d + ' / ' + v.mat.t + ' / ' + v.mat.s +
-      ' según Reglas. Acabados válidos: ' + v.mat.acabados.join(', ') + '.');
-  }
-  v.respuestas = conDestino_(validarRespuestas_(PREGUNTAS_PMO, entrada, 'Solicitud'), v.destino, v.embalaje);
+  // Códigos solicitados (compatibilidad: un solo material en la raíz de `datos`)
+  const lista = Array.isArray(datos.codigos) && datos.codigos.length ? datos.codigos
+    : (datos.material ? [{ material: datos.material, tipo: datos.tipo, subfamilia: datos.subfamilia, respuestas: datos.respuestas }] : []);
+  if (!lista.length) throw new Error('Agrega al menos un código a la solicitud.');
+  if (lista.length > MAX_CODIGOS) throw new Error('Una solicitud admite hasta ' + MAX_CODIGOS + ' códigos.');
+  v.codigos = lista.map(function (c, i) { return validarCodigo_(c, i + 1); });
+  v.mat = validarMaterial_(v.codigos[0].material, v.codigos[0].tipo, v.codigos[0].subfamilia);
+  // Respuestas generales del PMO (destino y embalaje especial)
+  v.respuestas = conDestino_([], v.destino, v.embalaje);
   return v;
+}
+
+/** Valida un código: material contra Reglas y preguntas del PMO. Devuelve el código guardable. */
+function validarCodigo_(c, n) {
+  c = c || {};
+  const etiqueta = 'Código ' + n;
+  let mat;
+  try {
+    mat = validarMaterial_(c.material, c.tipo, c.subfamilia);
+  } catch (e) {
+    throw new Error(etiqueta + ': ' + e.message);
+  }
+  // Familia, Sustrato y Acabado deben corresponder al material según Reglas
+  const entrada = Object.assign({}, c.respuestas || {});
+  entrada.familia = mat.fam;
+  entrada.sustrato = sustratoDe_(mat);
+  if (mat.acabados.length === 1) entrada.acabado = mat.acabados[0];
+  if (mat.acabados.length && entrada.acabado && mat.acabados.indexOf(String(entrada.acabado).trim()) < 0) {
+    throw new Error(etiqueta + ': el acabado "' + entrada.acabado + '" no corresponde a ' + mat.d + ' / ' + mat.t + ' / ' +
+      mat.s + ' según Reglas. Acabados válidos: ' + mat.acabados.join(', ') + '.');
+  }
+  const valores = {};
+  validarRespuestas_(PREGUNTAS_PMO, entrada, etiqueta).forEach(function (r) { valores[r.id] = r.respuesta; });
+  return { item: n, material: mat.d, tipo: mat.t, subfamilia: mat.s, valores: valores };
 }
 
 /* ============================================================================
@@ -426,26 +458,20 @@ function editarSolicitud(numero, datos) {
     // Cambios (para el historial)
     const antes = {
       Proyecto: r[COL_SOL.PROYECTO - 1], Solicitante: r[COL_SOL.SOLICITANTE - 1],
-      Material: textoMaterial_(r[COL_SOL.MATERIAL - 1], r[COL_SOL.TIPO - 1], r[COL_SOL.SUBFAMILIA - 1]),
       'Destino': destinoFila_(r), 'Embalaje especial': r[COL_SOL.EMBALAJE - 1] || ''
     };
     const despues = {
-      Proyecto: v.proyecto, Solicitante: v.solicitante, Material: textoMaterial_(v.mat.d, v.mat.t, v.mat.s),
-      'Destino': v.destino, 'Embalaje especial': v.embalaje
+      Proyecto: v.proyecto, Solicitante: v.solicitante, 'Destino': v.destino, 'Embalaje especial': v.embalaje
     };
     const cambios = Object.keys(antes).filter(function (k) { return String(antes[k]) !== String(despues[k]); })
-      .map(function (k) { return k + ': ' + antes[k] + ' → ' + despues[k]; });
-    const previas = leerFactibilidad_()[numero] || {};
-    PREGUNTAS_PMO.forEach(function (p) {
-      const nueva = v.respuestas.filter(function (x) { return x.id === p.id; })[0].respuesta;
-      if (String(previas[p.id] || '') !== String(nueva)) cambios.push(p.texto + ': ' + (previas[p.id] || '—') + ' → ' + nueva);
-    });
+      .map(function (k) { return k + ': ' + antes[k] + ' → ' + despues[k]; })
+      .concat(cambiosCodigos_(codigosSolicitud_(numero, r, leerCodigos_(), leerFactibilidad_()), v.codigos));
 
     // Archivo y carpeta
     const carpeta = carpetaProyecto_(v.solicitante, v.proyecto);
     const archivo = actualizarArchivoFactibilidad_(r[COL_SOL.FACTIBILIDAD - 1], carpeta, {
       numero: numero, proyecto: v.proyecto, solicitante: v.solicitante, correo: r[COL_SOL.CORREO - 1] || usuario,
-      fecha: r[COL_SOL.FECHA - 1], editado: ahora, material: v.mat,
+      fecha: r[COL_SOL.FECHA - 1], editado: ahora, material: v.mat, codigos: v.codigos,
       respuestas: respuestasArchivo_(v.respuestas, leerFactibilidad_()[numero]),
       exportacion: v.exportacion, embalaje: v.embalaje, destino: v.destino
     });
@@ -459,6 +485,7 @@ function editarSolicitud(numero, datos) {
     r[COL_SOL.EXPORTACION - 1] = v.exportacion;
     r[COL_SOL.DESTINO - 1] = v.destino;
     r[COL_SOL.EMBALAJE - 1] = v.embalaje;
+    r[COL_SOL.CODIGOS - 1] = v.codigos.length;
     r[COL_SOL.FACTIBILIDAD - 1] = archivo.getUrl();
     r[COL_SOL.CARPETA - 1] = carpeta.getUrl();
     r[COL_SOL.ACTUALIZADO - 1] = ahora;
@@ -466,7 +493,7 @@ function editarSolicitud(numero, datos) {
     // Reinicio del flujo
     const flags = flagsFila_(r);
     const pasoActual = pasoActualFila_(r);
-    const materialTxt = textoMaterial_(v.mat.d, v.mat.t, v.mat.s);
+    const materialTxt = materialResumen_(v.codigos);
     if (pasoActual !== 'PMO') {
       destino = siguientePaso_('PMO', flags);
       r[COL_SOL.ESTADO_PMO - 1] = 'Aprobado';
@@ -487,6 +514,7 @@ function editarSolicitud(numero, datos) {
     sh.getRange(fila, 1, 1, ENC_SOL.length).setValues([r]);
 
     registrarRespuestasPmo_(numero, v.respuestas, archivo.getUrl(), ahora);
+    registrarCodigos_(numero, v.codigos);
     registrarHistorial_(numero, 'PMO', 'Editada',
       (cambios.length ? cambios.join(' · ') : 'Sin cambios') +
       (destino ? ' · Vuelve a ' + destino.nombre : ''), usuario, ahora);
@@ -663,19 +691,29 @@ function actualizarEtapa(numero, etapaId, estado, comentario, extras) {
       if (!f || !f._tydPor) throw new Error('Antes de aprobar, T&D debe responder la factibilidad de ' + numero + '.');
     }
     if (etapa.id === 'LIBERACION_PMO') {
-      // El PMO agrega el Empaquetado al liberar (obligatorio para aprobar)
+      // El PMO agrega el Empaquetado de cada código al liberar (obligatorio para aprobar)
       const pEmp = PREGUNTAS_PMO.filter(function (p) { return p.id === 'empaquetado'; })[0];
-      const emp = limpiar_(extras.empaquetado) || ((leerFactibilidad_()[numero] || {}).empaquetado || '');
-      if (emp && opcionesDe_(pEmp).indexOf(emp) < 0) throw new Error('Empaquetado no válido: ' + emp);
-      if (estado === 'Aprobado' && !emp) throw new Error('Para liberar la solicitud debes indicar el Empaquetado.');
-      if (limpiar_(extras.empaquetado)) {
-        registrarRespuestasPmo_(numero, [{ pregunta: pEmp.texto, respuesta: emp }], r[COL_SOL.FACTIBILIDAD - 1], new Date());
+      const nuevos = extras.empaquetados || {};
+      const codigos = codigosSolicitud_(numero, r, leerCodigos_(), leerFactibilidad_());
+      let cambio = false;
+      codigos.forEach(function (c) {
+        const emp = limpiar_(nuevos[c.item]);
+        if (!emp) return;
+        if (opcionesDe_(pEmp).indexOf(emp) < 0) throw new Error('Código ' + c.item + ': empaquetado no válido: ' + emp);
+        if (c.valores.empaquetado !== emp) { c.valores.empaquetado = emp; cambio = true; }
+      });
+      const faltan = codigos.filter(function (c) { return !c.valores.empaquetado; }).map(function (c) { return c.item; });
+      if (estado === 'Aprobado' && faltan.length) {
+        throw new Error('Para liberar la solicitud indica el Empaquetado del código ' + faltan.join(', ') + '.');
+      }
+      if (cambio) {
+        registrarCodigos_(numero, codigos);
         regenerarArchivo_(numero, r);
       }
     }
 
     const ahora = new Date();
-    const materialTxt = textoMaterial_(r[COL_SOL.MATERIAL - 1], r[COL_SOL.TIPO - 1], r[COL_SOL.SUBFAMILIA - 1]);
+    const materialTxt = materialResumen_(codigosSolicitud_(numero, r, leerCodigos_(), leerFactibilidad_()));
     const factUrl = r[COL_SOL.FACTIBILIDAD - 1];
 
     if (etapa.id === 'PMO') {
@@ -901,12 +939,12 @@ function actualizarArchivoFactibilidad_(url, carpeta, info) {
 
 /** Escribe las dos pestañas: la solicitud del PMO y la factibilidad de T&D. */
 function escribirArchivo_(libro, info) {
-  [[TAB_PMO, 'Solicitud PMO', info.respuestas.pmo], [TAB_TYD, 'Factibilidad técnica (T&D)', info.respuestas.tyd]]
+  [[TAB_PMO, 'Solicitud PMO', info.respuestas.pmo, info.codigos], [TAB_TYD, 'Factibilidad técnica (T&D)', info.respuestas.tyd, null]]
     .forEach(function (t) {
       const sh = libro.getSheetByName(t[0]) || libro.insertSheet(t[0]);
       sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
       sh.clear();
-      escribirHoja_(sh, t[1], info, t[2]);
+      escribirHoja_(sh, t[1], info, t[2], t[3]);
     });
 }
 
@@ -954,16 +992,117 @@ function materialFila_(r) {
 
 /** Reescribe el archivo de la carpeta con lo guardado (PMO + T&D). Devuelve el material. */
 function regenerarArchivo_(numero, r) {
-  const mapa = leerFactibilidad_()[numero];
+  const todas = leerFactibilidad_();
+  const mapa = todas[numero];
   const mat = materialFila_(r);
   actualizarArchivoFactibilidad_(r[COL_SOL.FACTIBILIDAD - 1], null, {
     numero: numero, proyecto: r[COL_SOL.PROYECTO - 1], solicitante: r[COL_SOL.SOLICITANTE - 1],
     correo: r[COL_SOL.CORREO - 1], fecha: r[COL_SOL.FECHA - 1], material: mat,
+    codigos: codigosSolicitud_(numero, r, leerCodigos_(), todas),
     respuestas: respuestasArchivo_(respuestasPmoGuardadas_(mapa, destinoFila_(r), r[COL_SOL.EMBALAJE - 1]), mapa),
     exportacion: r[COL_SOL.EXPORTACION - 1] || 'No', embalaje: r[COL_SOL.EMBALAJE - 1] || '',
     destino: destinoFila_(r)
   });
   return mat;
+}
+
+/* ---------- Códigos de una solicitud ---------- */
+
+/** Guarda los códigos de una solicitud en la hoja Codigos (reemplaza los anteriores). */
+function registrarCodigos_(numero, codigos) {
+  const sh = hoja_(CONFIG.HOJAS.CODIGOS, ENC_CODIGOS_BASE);
+  // columnas por encabezado (agrega las preguntas que falten)
+  const nombres = ENC_CODIGOS_BASE.concat(PREGUNTAS_PMO.map(function (p) { return p.texto; }));
+  const ultimaCol = Math.max(sh.getLastColumn(), 1);
+  const enc = sh.getRange(1, 1, 1, ultimaCol).getValues()[0].map(limpiar_);
+  const faltantes = nombres.filter(function (n) { return enc.indexOf(limpiar_(n)) < 0; });
+  if (faltantes.length) {
+    if (sh.getMaxColumns() < enc.length + faltantes.length) {
+      sh.insertColumnsAfter(sh.getMaxColumns(), enc.length + faltantes.length - sh.getMaxColumns());
+    }
+    sh.getRange(1, enc.length + 1, 1, faltantes.length).setValues([faltantes]).setFontWeight('bold');
+    faltantes.forEach(function (n) { enc.push(limpiar_(n)); });
+  }
+  // borra las filas previas de la solicitud
+  const n = sh.getLastRow() - 1;
+  if (n > 0) {
+    const col = sh.getRange(2, 1, n, 1).getValues();
+    for (let i = col.length - 1; i >= 0; i--) {
+      if (String(col[i][0]).trim() === String(numero)) sh.deleteRow(i + 2);
+    }
+  }
+  if (!codigos.length) return;
+  const filas = codigos.map(function (c) {
+    const fila = new Array(enc.length).fill('');
+    const base = [numero, c.item, seguro_(c.material), c.tipo, c.subfamilia];
+    ENC_CODIGOS_BASE.forEach(function (h, i) { fila[enc.indexOf(limpiar_(h))] = base[i]; });
+    PREGUNTAS_PMO.forEach(function (p) { fila[enc.indexOf(limpiar_(p.texto))] = seguro_(c.valores[p.id] || ''); });
+    return fila;
+  });
+  sh.getRange(sh.getLastRow() + 1, 1, filas.length, enc.length).setValues(filas);
+}
+
+/** { 'SOL-0001': [ { item, material, tipo, subfamilia, valores: { idPregunta: valor } } ] } */
+function leerCodigos_() {
+  const sh = ss_().getSheetByName(CONFIG.HOJAS.CODIGOS);
+  const mapa = {};
+  if (!sh || sh.getLastRow() < 2) return mapa;
+  const datos = sh.getRange(1, 1, sh.getLastRow(), Math.max(sh.getLastColumn(), 1)).getValues();
+  const enc = datos[0].map(limpiar_);
+  const i = function (h) { return enc.indexOf(limpiar_(h)); };
+  datos.slice(1).forEach(function (r) {
+    const num = String(r[0]).trim();
+    if (!num) return;
+    const valores = {};
+    PREGUNTAS_PMO.forEach(function (p) {
+      const k = i(p.texto);
+      if (k >= 0) valores[p.id] = String(r[k] == null ? '' : r[k]).replace(/^'/, '');
+    });
+    (mapa[num] = mapa[num] || []).push({
+      item: Number(r[i('Código')]) || (mapa[num] ? mapa[num].length + 1 : 1),
+      material: String(r[i('Material')]), tipo: String(r[i('Tipo Material')]), subfamilia: String(r[i('Subfamilia')]),
+      valores: valores
+    });
+  });
+  Object.keys(mapa).forEach(function (k) { mapa[k].sort(function (a, b) { return a.item - b.item; }); });
+  return mapa;
+}
+
+/** Códigos de una solicitud; las antiguas (sin hoja Codigos) tienen un solo código. */
+function codigosSolicitud_(numero, r, mapaCodigos, mapaRespuestas) {
+  if (mapaCodigos[numero] && mapaCodigos[numero].length) return mapaCodigos[numero];
+  const resp = mapaRespuestas[numero] || {};
+  const valores = {};
+  PREGUNTAS_PMO.forEach(function (p) { valores[p.id] = resp[p.id] || ''; });
+  return [{
+    item: 1, material: String(r[COL_SOL.MATERIAL - 1]), tipo: String(r[COL_SOL.TIPO - 1]),
+    subfamilia: String(r[COL_SOL.SUBFAMILIA - 1]), valores: valores
+  }];
+}
+
+/** Texto corto de los materiales: "MEL MDF 2C · Z202 · MLI (+2 códigos)". */
+function materialResumen_(codigos) {
+  if (!codigos.length) return '';
+  const c = codigos[0];
+  return textoMaterial_(c.material, c.tipo, c.subfamilia) + (codigos.length > 1 ? ' (+' + (codigos.length - 1) + ' códigos)' : '');
+}
+
+/** Diferencias entre dos listas de códigos (para el historial). */
+function cambiosCodigos_(antes, despues) {
+  const cambios = [];
+  for (let i = 0; i < Math.max(antes.length, despues.length); i++) {
+    const a = antes[i], b = despues[i];
+    if (!a) { cambios.push('Código ' + (i + 1) + ' agregado: ' + textoMaterial_(b.material, b.tipo, b.subfamilia)); continue; }
+    if (!b) { cambios.push('Código ' + (i + 1) + ' eliminado: ' + textoMaterial_(a.material, a.tipo, a.subfamilia)); continue; }
+    const ta = textoMaterial_(a.material, a.tipo, a.subfamilia), tb = textoMaterial_(b.material, b.tipo, b.subfamilia);
+    if (ta !== tb) cambios.push('Código ' + (i + 1) + ' · Material: ' + ta + ' → ' + tb);
+    PREGUNTAS_PMO.forEach(function (p) {
+      if (String(a.valores[p.id] || '') !== String(b.valores[p.id] || '')) {
+        cambios.push('Código ' + (i + 1) + ' · ' + p.texto.split('=')[0] + ': ' + (a.valores[p.id] || '—') + ' → ' + (b.valores[p.id] || '—'));
+      }
+    });
+  }
+  return cambios;
 }
 
 /** Sustrato según el tipo de material (PT) de Reglas: Z1xx = PB (aglomerado), Z8xx = MDP, Z2xx = MDF. */
@@ -991,7 +1130,9 @@ function nombreFactibilidad_(info) {
   return 'Factibilidad ' + info.numero + ' - ' + nombreSeguro_(info.proyecto);
 }
 
-function escribirHoja_(sh, titulo, info, respuestas) {
+function escribirHoja_(sh, titulo, info, respuestas, codigos) {
+  const lista = info.codigos && info.codigos.length ? info.codigos
+    : [{ item: 1, material: info.material.d, tipo: info.material.t, subfamilia: info.material.s, valores: {} }];
   const filas = [
     [titulo, ''],
     ['', ''],
@@ -1000,9 +1141,9 @@ function escribirHoja_(sh, titulo, info, respuestas) {
     ['Solicitante', seguro_(info.solicitante)],
     ['Correo', info.correo],
     ['Fecha', fecha_(info.fecha) + (info.editado ? ' · editada ' + fecha_(info.editado) : '')],
-    ['Material (descripción)', info.material.d],
-    ['Tipo de material', info.material.t],
-    ['Subfamilia', info.material.s + (info.material.sn ? ' — ' + info.material.sn : '')],
+    ['Códigos solicitados', lista.length],
+    ['Materiales', lista.map(function (c) { return c.item + '. ' + c.material; }).join('\n')],
+    ['Tipo de material / Subfamilia', lista.map(function (c) { return c.item + '. ' + c.tipo + ' / ' + c.subfamilia; }).join('\n')],
     ['Destino', info.destino || (esSi_(info.exportacion) ? 'Exportación' : 'Nacional')],
     ['¿Requiere embalaje especial?', info.embalaje || ''],
     ['', ''],
@@ -1017,7 +1158,23 @@ function escribirHoja_(sh, titulo, info, respuestas) {
     filas.push([r.pregunta, seguro_(r.respuesta)]);
   });
 
-  sh.getRange(1, 1, filas.length, 2).setValues(filas);
+  // Matriz de códigos (como los "Formato 1..N" de la planilla)
+  let filaMatriz = 0;
+  if (codigos && codigos.length) {
+    filas.push(['', '']);
+    filaMatriz = filas.length + 1;
+    filas.push(['Dato'].concat(codigos.map(function (c) { return 'Código ' + c.item; })));
+    filas.push(['Material'].concat(codigos.map(function (c) { return seguro_(c.material); })));
+    filas.push(['Tipo de material'].concat(codigos.map(function (c) { return c.tipo; })));
+    filas.push(['Subfamilia'].concat(codigos.map(function (c) { return c.subfamilia; })));
+    PREGUNTAS_PMO.forEach(function (p) {
+      filas.push([p.texto].concat(codigos.map(function (c) { return seguro_(c.valores[p.id] || ''); })));
+    });
+  }
+  const ancho = filas.reduce(function (m, f) { return Math.max(m, f.length); }, 2);
+  filas.forEach(function (f) { while (f.length < ancho) f.push(''); });
+
+  sh.getRange(1, 1, filas.length, ancho).setValues(filas);
   sh.getRange('A1:B1').merge().setFontSize(16).setFontWeight('bold').setFontColor('#ffffff')
     .setBackground('#0f5c4a').setVerticalAlignment('middle');
   sh.setRowHeight(1, 40);
@@ -1025,12 +1182,20 @@ function escribirHoja_(sh, titulo, info, respuestas) {
   sh.getRange(3, 1, filaPreguntas - 4, 1).setFontWeight('bold').setFontColor('#334155');
   sh.getRange(3, 1, filaPreguntas - 4, 2).setBackground('#f1f5f4');
   sh.getRange(filaPreguntas, 1, 1, 2).setFontWeight('bold').setFontColor('#ffffff').setBackground('#1f7a63');
-  sh.getRange(filaPreguntas, 1, filas.length - filaPreguntas + 1, 2).setBorder(true, true, true, true, true, true, '#cbd5e1',
+  const finPreguntas = (filaMatriz ? filaMatriz - 2 : filas.length);
+  sh.getRange(filaPreguntas, 1, finPreguntas - filaPreguntas + 1, 2).setBorder(true, true, true, true, true, true, '#cbd5e1',
     SpreadsheetApp.BorderStyle.SOLID);
-  sh.getRange(1, 1, filas.length, 2).setWrap(true).setVerticalAlignment('middle');
+  sh.getRange(1, 1, filas.length, ancho).setWrap(true).setVerticalAlignment('middle');
+  if (filaMatriz) {
+    sh.getRange(filaMatriz, 1, 1, ancho).setFontWeight('bold').setFontColor('#ffffff').setBackground('#1f7a63');
+    sh.getRange(filaMatriz, 1, filas.length - filaMatriz + 1, ancho).setBorder(true, true, true, true, true, true, '#cbd5e1',
+      SpreadsheetApp.BorderStyle.SOLID);
+    sh.getRange(filaMatriz + 1, 1, filas.length - filaMatriz, 1).setFontWeight('bold').setFontColor('#334155');
+    for (let c = 3; c <= ancho; c++) sh.setColumnWidth(c, 220);
+  }
   filas.forEach(function (f, i) {
     if (String(f[0]).indexOf('▸ ') === 0) {
-      sh.getRange(i + 1, 1, 1, 2).setFontWeight('bold').setFontColor('#0f5c4a').setBackground('#e6f2ee');
+      sh.getRange(i + 1, 1, 1, ancho).setFontWeight('bold').setFontColor('#0f5c4a').setBackground('#e6f2ee');
     }
   });
   sh.setColumnWidth(1, 320);
@@ -1054,6 +1219,7 @@ function listarSolicitudes_() {
   const historial = leerHistorial_();
   const respuestas = leerFactibilidad_();
   const adjuntos = leerAdjuntos_();
+  const codigos = leerCodigos_();
   const pmo = etapa_('PMO');
 
   return valores
@@ -1079,6 +1245,7 @@ function listarSolicitudes_() {
         destino: destinoFila_(r),
         embalaje: String(r[COL_SOL.EMBALAJE - 1] || ''),
         adjuntos: adjuntos[numero] || [],
+        codigos: codigosSolicitud_(numero, r, codigos, respuestas),
         produccion: flags.produccion,
         fecha: fecha_(r[COL_SOL.FECHA - 1]),
         actualizado: fecha_(r[COL_SOL.ACTUALIZADO - 1]),
@@ -1391,6 +1558,7 @@ function configurarHojas() {
   hoja_(CONFIG.HOJAS.FACTIBILIDAD, ['Solicitud']);
   hoja_(CONFIG.HOJAS.RESPUESTAS_PMO, ['Solicitud']);
   hoja_(CONFIG.HOJAS.ADJUNTOS, ENC_ADJUNTOS);
+  hoja_(CONFIG.HOJAS.CODIGOS, ENC_CODIGOS_BASE);
   DriveApp.getFolderById(CONFIG.CARPETA_FACTIBILIDAD_ID).getName();
   return 'Hojas listas. Materiales en catálogo: ' + refrescarCatalogo();
 }

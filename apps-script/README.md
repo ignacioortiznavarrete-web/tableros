@@ -54,16 +54,19 @@ Todo se registra en la planilla *Tableros*.
   la solicitud **no se guarda**. Se valida en la interfaz (listas en cascada) y nuevamente en el servidor.
   Si se modifica `Reglas`, ejecutar `refrescarCatalogo` (o esperar 10 min de caché).
 - **Número de solicitud** correlativo: `SOL-0001`, `SOL-0002`, …
-- **Solicitud del PMO**: proyecto, solicitante, destino, *¿Requiere embalaje especial?*, material (Reglas) y
-  *Familia, Sustrato, Espesor, Ancho, Largo, Diseño, Textura, Acabado, Tipo de Producto* y *Empaquetado*
-  (`PREGUNTAS_PMO`).
-  - **Familia, Sustrato y Acabado salen de la hoja Reglas** según el material elegido: Familia = columnas C–D,
-    Acabado = columnas J–K (sólo los acabados de ese material), Sustrato según el tipo de material
-    (Z1xx = PB, Z8xx = MDP, Z2xx = MDF).
-  - Espesor, Ancho, Largo y Diseño se buscan en `Catalogos.gs`; Empaquetado es opcional al crear y
-    obligatorio en la Liberación PMO.
+- **Solicitud del PMO**: datos generales (proyecto, solicitante, destino, *¿Requiere embalaje especial?*) y
+  **uno o más códigos** (hasta 20, botones *＋ Agregar código*, *⧉ Duplicar* y *✕ Quitar*). Cada código tiene
+  su material (Reglas) y *Familia, Sustrato, Espesor, Ancho, Largo, Diseño, Textura, Acabado, Tipo de Producto*
+  y *Empaquetado* (`PREGUNTAS_PMO`). Los códigos se guardan en la hoja `Codigos` (una fila por código) y en
+  el archivo de la carpeta como una matriz *Código 1, Código 2…* (igual que los "Formato" de la planilla).
+  - **Familia, Sustrato y Acabado salen de la hoja Reglas** según el material de cada código: Familia =
+    columnas C–D, Acabado = columnas J–K (sólo los acabados de ese material), Sustrato según el tipo de
+    material (Z1xx = PB, Z8xx = MDP, Z2xx = MDF).
+  - Espesor, Ancho, Largo y Diseño se buscan en `Catalogos.gs`. El Empaquetado es opcional al crear y
+    **obligatorio para cada código** en la Liberación PMO.
 - **Archivos y fotos**: el PMO (al crear/editar o en cualquier momento), T&D (al responder la factibilidad
-  o en su etapa) y Costos (en su etapa) pueden adjuntar archivos de hasta 20 MB. Se guardan en
+  o en su etapa) y Costos (en su etapa) pueden adjuntar **uno o más archivos** (se pueden elegir varias
+  veces y se acumulan; cada uno se puede quitar antes de guardar), de hasta 20 MB cada uno. Se guardan en
   `<carpeta del proyecto>/Adjuntos`, se registran en la hoja `Adjuntos` y se ven en la tarjeta de la
   solicitud en todas las áreas (las fotos con miniatura).
 - **Destino del producto**: combo con checkboxes *Nacional* y *Exportación* (una o ambas). Si incluye
@@ -85,7 +88,7 @@ Todo se registra en la planilla *Tableros*.
 - **Hojas**: la solicitud se guarda en `Solicitudes PMO` (al final: *Exportación*, *Destino* y
   *Requiere embalaje especial*); cada etapa escribe su fila en `T&D`, `Costos`, `Liberacion PMO`,
   `Exportacion`, `Planificacion`, `Produccion`, `Codificacion` y `Operaciones` (se crean solas si faltan);
-  los adjuntos quedan en `Adjuntos` y todos los movimientos en `Historial`.
+  los códigos en `Codigos`, los adjuntos en `Adjuntos` y todos los movimientos en `Historial`.
 - **Permisos por etapa** (`ETAPAS` en `Code.gs`):
 
   | Etapa | Responsable |

@@ -179,7 +179,8 @@
     const lista = recientes.length ? '<div class="mini">' + recientes.map(function (s) {
       return '<div class="mini-row" data-ir="' + esc(s.numero) + '">' +
         '<div><div class="mini-title">' + esc(s.numero) + ' · ' + esc(s.proyecto) + '</div>' +
-        '<div class="mini-sub">' + esc(s.material) + ' · ' + esc(s.tipo) + ' · ' + esc(s.subfamilia) + ' — ' + esc(s.fecha) + '</div></div>' +
+        '<div class="mini-sub">' + esc(s.codigos.length > 1 ? s.codigos.length + ' códigos · ' + s.codigos[0].material + '…' :
+          s.material + ' · ' + s.tipo + ' · ' + s.subfamilia) + ' — ' + esc(s.fecha) + '</div></div>' +
         '<span class="pill ' + clasePill(s.estado) + '">' + esc(s.estado) + '</span></div>';
     }).join('') + '</div>' :
       '<div class="empty"><div class="big">📄</div>Aún no hay solicitudes.</div>';
@@ -197,7 +198,8 @@
    * Las preguntas con `depende` quedan ocultas hasta que la pregunta madre tenga ese valor.
    */
   let contadorListas = 0;
-  function preguntasHtml(preguntas, valores) {
+  function preguntasHtml(preguntas, valores, opts) {
+    opts = opts || {};
     function previo(id) {
       const x = valores[id] == null ? '' : String(valores[id]);
       return x === 'N/A' ? '' : x;
@@ -207,7 +209,9 @@
       const req = p.requerida ? ' <span class="req">*</span>' : '';
       const full = p.tipo === 'textarea' ? ' full' : '';
       let titulo = '';
-      if (p.seccion !== seccionActual) {
+      if (opts.sinTitulo) {
+        if (seccionActual === null) { titulo = '<div class="fields">'; seccionActual = ''; }
+      } else if (p.seccion !== seccionActual) {
         titulo = (seccionActual === null ? '' : '</div>') +
           '<div class="section-title">' + esc(p.seccion || 'Preguntas') + '</div><div class="fields">';
         seccionActual = p.seccion;
@@ -241,30 +245,33 @@
     }).join('') + (seccionActual === null ? '' : '</div>');
   }
 
-  /** Muestra u oculta las preguntas dependientes del formulario. */
-  function activarDependencias(form) {
+  /** Muestra u oculta las preguntas dependientes (dentro de `raiz`: formulario o tarjeta de código). */
+  function activarDependencias(raiz) {
     function actualizar() {
-      form.querySelectorAll('[data-dep]').forEach(function (f) {
-        const padre = form.elements['f_' + f.dataset.dep];
+      raiz.querySelectorAll('[data-dep]').forEach(function (f) {
+        const scope = f.closest('[data-codigo]') || raiz;
+        const padre = scope.querySelector('[name="f_' + f.dataset.dep + '"]');
         f.hidden = !padre || padre.value !== f.dataset.depValor;
       });
     }
-    form.addEventListener('change', function (ev) {
+    raiz.addEventListener('change', function (ev) {
       if (ev.target.name && ev.target.name.indexOf('f_') === 0) actualizar();
     });
-    form.addEventListener('reset', function () { setTimeout(actualizar, 0); });
+    raiz.addEventListener('reset', function () { setTimeout(actualizar, 0); });
   }
 
-  /** Lee las respuestas visibles y marca las obligatorias vacías. */
-  function recolectar(form, preguntas, destino, marcar) {
+  /** Lee las respuestas visibles de `raiz` y marca las obligatorias vacías. */
+  function recolectar(raiz, preguntas, destino, marcar, prefijo) {
+    prefijo = prefijo || '';
     preguntas.forEach(function (p) {
-      const c = form.elements['f_' + p.id];
+      const c = raiz.querySelector('[name="f_' + p.id + '"]');
+      if (!c) return;
       const oculto = c.closest('.field').hidden;
       destino[p.id] = oculto ? '' : c.value.trim();
       if (oculto) return;
-      if (p.requerida && !String(c.value).trim()) marcar(c, p.texto);
+      if (p.requerida && !String(c.value).trim()) marcar(c, prefijo + p.texto.split('=')[0]);
       else if (p.tipo === 'lista' && c.value.trim() && p.opciones.indexOf(c.value.trim()) < 0) {
-        marcar(c, p.texto + ' (elige un valor del catálogo)');
+        marcar(c, prefijo + p.texto.split('=')[0] + ' (elige un valor del catálogo)');
       }
     });
   }
@@ -280,23 +287,24 @@
     });
   });
 
+  function opcionesSiNo(actual) {
+    return '<option value="">Selecciona…</option>' + ['Sí', 'No'].map(function (o) {
+      return '<option' + (actual === o ? ' selected' : '') + '>' + o + '</option>';
+    }).join('');
+  }
+
   /** Formulario de solicitud. Si se pasa `sol`, es el formulario de edición del PMO. */
   function formularioHtml(sol) {
     const d = APP.data;
     const ed = !!sol;
     const sfx = ed ? '-e' : '';
     function v(x) { return ed ? ' value="' + esc(x) + '"' : ''; }
-    function opcionesSiNo(actual) {
-      return '<option value="">Selecciona…</option>' + ['Sí', 'No'].map(function (o) {
-        return '<option' + (actual === o ? ' selected' : '') + '>' + o + '</option>';
-      }).join('');
-    }
-    const preguntas = preguntasHtml(d.preguntasPmo, ed ? sol.factibilidad : {});
-
     const descripciones = unicos(d.catalogo.map(function (x) { return x.d; })).sort();
+    const codigos = ed && sol.codigos && sol.codigos.length ? sol.codigos : [null];
 
     return '<form class="card-body" id="form-sol' + sfx + '"' + (ed ? ' data-num="' + esc(sol.numero) + '"' : '') +
-      ' autocomplete="off" novalidate>' +
+      ' data-dl="dl-mat' + sfx + '" autocomplete="off" novalidate>' +
+      '<datalist id="dl-mat' + sfx + '">' + descripciones.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
       '<div class="section-title">Datos generales</div>' +
       '<div class="fields">' +
         '<div class="field"><label>Nombre del proyecto <span class="req">*</span></label>' +
@@ -310,7 +318,7 @@
               const marcado = ed && String(sol.destino).indexOf(o) >= 0;
               return '<label class="chk"><input type="checkbox" name="destino" value="' + esc(o) + '"' + (marcado ? ' checked' : '') + '>' +
                 '<span class="chk-box" aria-hidden="true"></span><span><b>' + esc(o) + '</b>' +
-                (o === 'Exportación' ? '<small>Agrega Operaciones Portuarias al final</small>' : '') + '</span></label>';
+                (o === 'Exportación' ? '<small>Agrega Operaciones Portuarias</small>' : '') + '</span></label>';
             }).join('') + '</div>' +
           '</details>' +
           '<span class="hint">Marca una o ambas opciones.</span></div>' +
@@ -319,20 +327,10 @@
         '<div class="route" data-ruta></div>' +
       '</div>' +
 
-      '<div class="section-title">Material</div>' +
-      '<div class="fields">' +
-        '<div class="field full"><label>Material (descripción) <span class="req">*</span></label>' +
-          '<input class="input" name="material" list="dl-mat' + sfx + '" placeholder="Escribe para buscar… ej. MDF STD"' + v(ed && sol.material) + '>' +
-          '<datalist id="dl-mat' + sfx + '">' + descripciones.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
-          '<span class="hint" data-hint>' + descripciones.length + ' materiales disponibles en Reglas.</span></div>' +
-        '<div class="field"><label>Tipo de material <span class="req">*</span></label>' +
-          '<select class="select" name="tipo" disabled><option value="">Primero elige el material</option></select></div>' +
-        '<div class="field"><label>Subfamilia <span class="req">*</span></label>' +
-          '<select class="select" name="subfamilia" disabled><option value="">Primero elige el tipo</option></select></div>' +
-        '<div class="match" data-match>✓ <span></span></div>' +
-      '</div>' +
-
-      preguntas +
+      '<div class="section-title">Códigos solicitados</div>' +
+      '<p class="hint" style="margin:-4px 0 12px">Agrega un código por cada material o formato que se solicita (hasta ' + d.maxCodigos + ').</p>' +
+      '<div class="codigos" data-codigos>' + codigos.map(function (c, i) { return codigoHtml(i + 1, c, 'dl-mat' + sfx); }).join('') + '</div>' +
+      '<button type="button" class="btn btn-ghost add-codigo" data-agregar-codigo>＋ Agregar código</button>' +
 
       '<div class="section-title">Archivos y fotos</div>' +
       adjuntarHtml('PMO') +
@@ -346,21 +344,46 @@
       '</form>';
   }
 
-  function initFormulario(form, sol) {
-    if (!form) return;
+  /** Tarjeta de un código: material (Reglas) + preguntas del PMO. `c` = código guardado o null. */
+  function codigoHtml(n, c, dl) {
+    return '<div class="codigo" data-codigo>' +
+      '<div class="codigo-head">' +
+        '<span class="codigo-num" data-codigo-num>Código ' + n + '</span>' +
+        '<span class="codigo-res" data-codigo-res>' + esc(c ? c.material : 'Sin material') + '</span>' +
+        '<span class="codigo-acc">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-duplicar title="Duplicar este código">⧉ Duplicar</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-quitar title="Quitar este código">✕ Quitar</button>' +
+        '</span>' +
+      '</div>' +
+      '<div class="fields">' +
+        '<div class="field full"><label>Material (descripción) <span class="req">*</span></label>' +
+          '<input class="input" name="material" list="' + dl + '" placeholder="Escribe para buscar… ej. MDF STD" value="' + esc(c ? c.material : '') + '">' +
+          '<span class="hint" data-hint>Escribe para buscar en la hoja Reglas.</span></div>' +
+        '<div class="field"><label>Tipo de material <span class="req">*</span></label>' +
+          '<select class="select" name="tipo" disabled><option value="">Primero elige el material</option></select></div>' +
+        '<div class="field"><label>Subfamilia <span class="req">*</span></label>' +
+          '<select class="select" name="subfamilia" disabled><option value="">Primero elige el tipo</option></select></div>' +
+        '<div class="match" data-match>✓ <span></span></div>' +
+      '</div>' +
+      preguntasHtml(APP.data.preguntasPmo, c ? c.valores : {}, { sinTitulo: true }) +
+    '</div>';
+  }
+
+  /** Activa la búsqueda de material y los campos derivados (Familia, Sustrato, Acabado) de una tarjeta. */
+  function initCodigo(card, c) {
     const cat = APP.data.catalogo;
-    const inMat = form.elements.material, selTipo = form.elements.tipo, selSub = form.elements.subfamilia;
-    const hint = form.querySelector('[data-hint]'), match = form.querySelector('[data-match]');
+    const inMat = card.querySelector('[name=material]'), selTipo = card.querySelector('[name=tipo]'),
+          selSub = card.querySelector('[name=subfamilia]');
+    const hint = card.querySelector('[data-hint]'), match = card.querySelector('[data-match]');
+    const res = card.querySelector('[data-codigo-res]');
+    const campo = function (id) { return card.querySelector('[name="f_' + id + '"]'); };
 
     function filasMaterial() {
       const v = norm(inMat.value);
       return cat.filter(function (x) { return norm(x.d) === v; });
     }
-
     function onMaterial() {
       const filas = filasMaterial();
-      selSub.innerHTML = '<option value="">Primero elige el tipo</option>';
-      selSub.disabled = true;
       if (!inMat.value.trim()) {
         hint.className = 'hint'; hint.textContent = 'Escribe para buscar en la hoja Reglas.';
         inMat.classList.remove('invalid');
@@ -379,7 +402,6 @@
       if (tipos.length === 1) selTipo.value = tipos[0];
       onTipo();
     }
-
     function onTipo() {
       const filas = filasMaterial().filter(function (x) { return x.t === selTipo.value; });
       selSub.innerHTML = '<option value="">' + (filas.length ? 'Selecciona la subfamilia…' : 'Primero elige el tipo') + '</option>' +
@@ -390,16 +412,16 @@
       if (filas.length === 1) selSub.value = filas[0].s;
       onSub();
     }
-
     function onSub() {
       const fila = filasMaterial().filter(function (x) { return x.t === selTipo.value && x.s === selSub.value; })[0];
       match.classList.toggle('show', !!fila);
       if (fila) match.querySelector('span').textContent =
         'Combinación válida: ' + fila.d + ' · ' + fila.t + ' · ' + fila.s + (fila.sn ? ' (' + fila.sn + ')' : '');
+      res.textContent = fila ? fila.d + ' · ' + fila.t + ' · ' + fila.s : (inMat.value || 'Sin material');
       // Familia, Sustrato y Acabado según Reglas
-      form.elements.f_familia.value = fila ? fila.fam : '';
-      form.elements.f_sustrato.value = fila ? sustratoDe(fila.t) : '';
-      const selAc = form.elements.f_acabado;
+      campo('familia').value = fila ? fila.fam : '';
+      campo('sustrato').value = fila ? sustratoDe(fila.t) : '';
+      const selAc = campo('acabado');
       const previo = selAc.value;
       const acabados = fila ? fila.acabados : [];
       selAc.innerHTML = '<option value="">' + (fila ? (acabados.length ? 'Selecciona el acabado…' : 'Sin acabado en Reglas') : 'Primero elige el material') + '</option>' +
@@ -407,11 +429,82 @@
       selAc.disabled = !acabados.length;
       if (acabados.length === 1) selAc.value = acabados[0];
     }
-
     inMat.addEventListener('change', onMaterial);
     inMat.addEventListener('input', function () { if (filasMaterial().length || !inMat.value) onMaterial(); });
     selTipo.addEventListener('change', onTipo);
     selSub.addEventListener('change', onSub);
+    activarDependencias(card);
+
+    if (c && c.material) {   // precargar un código guardado o duplicado
+      onMaterial();
+      selTipo.value = c.tipo; onTipo();
+      selSub.value = c.subfamilia; onSub();
+      if (c.valores && c.valores.acabado) campo('acabado').value = c.valores.acabado;
+    } else {
+      onMaterial();
+    }
+  }
+
+  /** Datos de una tarjeta de código, marcando lo que falta. */
+  function datosCodigo(card, n, marcar) {
+    const c = {
+      material: card.querySelector('[name=material]').value,
+      tipo: card.querySelector('[name=tipo]').value,
+      subfamilia: card.querySelector('[name=subfamilia]').value,
+      respuestas: {}
+    };
+    if (marcar) {
+      const valido = APP.data.catalogo.some(function (x) {
+        return norm(x.d) === norm(c.material) && x.t === c.tipo && x.s === c.subfamilia;
+      });
+      if (!valido) marcar(card.querySelector('[name=material]'), 'Código ' + n + ': material / tipo / subfamilia');
+    }
+    recolectar(card, APP.data.preguntasPmo, c.respuestas, marcar || function () {}, 'Código ' + n + ': ');
+    return c;
+  }
+
+  function renumerarCodigos(form) {
+    const cards = form.querySelectorAll('[data-codigo]');
+    cards.forEach(function (card, i) {
+      card.querySelector('[data-codigo-num]').textContent = 'Código ' + (i + 1);
+      card.querySelector('[data-quitar]').disabled = cards.length === 1;
+    });
+    form.querySelector('[data-agregar-codigo]').disabled = cards.length >= APP.data.maxCodigos;
+  }
+
+  function agregarCodigo(form, despuesDe, valores) {
+    const caja = form.querySelector('[data-codigos]');
+    if (caja.querySelectorAll('[data-codigo]').length >= APP.data.maxCodigos) {
+      toast('Una solicitud admite hasta ' + APP.data.maxCodigos + ' códigos.', 'bad');
+      return;
+    }
+    const tmp = document.createElement('div');
+    tmp.innerHTML = codigoHtml(0, valores || null, form.dataset.dl);
+    const card = tmp.firstChild;
+    if (despuesDe) despuesDe.after(card); else caja.appendChild(card);
+    initCodigo(card, valores || null);
+    renumerarCodigos(form);
+    card.querySelector('[name=material]').focus();
+  }
+
+  function initFormulario(form, sol) {
+    if (!form) return;
+    const cards = form.querySelectorAll('[data-codigo]');
+    cards.forEach(function (card, i) { initCodigo(card, sol && sol.codigos ? sol.codigos[i] : null); });
+    renumerarCodigos(form);
+
+    form.addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-agregar-codigo]')) { agregarCodigo(form); return; }
+      const card = ev.target.closest('[data-codigo]');
+      if (!card) return;
+      if (ev.target.closest('[data-quitar]')) {
+        if (form.querySelectorAll('[data-codigo]').length > 1) { card.remove(); renumerarCodigos(form); }
+      } else if (ev.target.closest('[data-duplicar]')) {
+        const d = datosCodigo(card, 0, null);
+        agregarCodigo(form, card, { material: d.material, tipo: d.tipo, subfamilia: d.subfamilia, valores: d.respuestas });
+      }
+    });
+
     function onRuta() {
       const destinos = destinosMarcados(form);
       const flags = { exportacion: destinos.indexOf('Exportación') >= 0 };
@@ -423,19 +516,18 @@
       form.querySelector('[data-ruta]').innerHTML = '<b>Recorrido:</b> Solicitud → ' + pasos.map(esc).join(' → ');
     }
     form.querySelectorAll('input[name=destino]').forEach(function (c) { c.addEventListener('change', onRuta); });
-    form.addEventListener('reset', function () { setTimeout(onRuta, 0); });
     onRuta();
-    form.addEventListener('reset', function () { setTimeout(onMaterial, 0); });
+    form.addEventListener('reset', function () {
+      setTimeout(function () {
+        onRuta();
+        const caja = form.querySelector('[data-codigos]');
+        caja.innerHTML = codigoHtml(1, null, form.dataset.dl);
+        initCodigo(caja.firstChild, null);
+        renumerarCodigos(form);
+        limpiarArchivos(form);
+      }, 0);
+    });
     form.addEventListener('submit', enviarSolicitud);
-
-    activarDependencias(form);
-
-    if (sol) {   // edición: precargar la combinación guardada
-      onMaterial();
-      selTipo.value = sol.tipo; onTipo();
-      selSub.value = sol.subfamilia; onSub();
-      if (sol.factibilidad.acabado) form.elements.f_acabado.value = sol.factibilidad.acabado;
-    }
   }
 
   function enviarSolicitud(ev) {
@@ -446,12 +538,9 @@
     const datos = {
       proyecto: el.proyecto.value,
       solicitante: el.solicitante.value,
-      material: el.material.value,
-      tipo: el.tipo.value,
-      subfamilia: el.subfamilia.value,
       destino: destinosMarcados(form),
       embalaje: el.embalaje.value,
-      respuestas: {}
+      codigos: []
     };
 
     // Validación en el cliente (el servidor vuelve a validar todo)
@@ -462,20 +551,12 @@
     if (!datos.solicitante.trim()) marcar(el.solicitante, 'Solicitante');
     if (!datos.embalaje) marcar(el.embalaje, '¿Requiere embalaje especial?');
     if (!datos.destino.length) marcar(form.querySelector('[data-multi-txt]'), 'Destino del producto');
-    const valido = APP.data.catalogo.some(function (x) {
-      return norm(x.d) === norm(datos.material) && x.t === datos.tipo && x.s === datos.subfamilia;
+    form.querySelectorAll('[data-codigo]').forEach(function (card, i) {
+      datos.codigos.push(datosCodigo(card, i + 1, marcar));
     });
-    if (!valido) {
-      marcar(el.material, 'Material / tipo / subfamilia válidos');
-      if (!datos.tipo) el.tipo.classList.add('invalid');
-      if (!datos.subfamilia) el.subfamilia.classList.add('invalid');
-    }
-    recolectar(form, APP.data.preguntasPmo, datos.respuestas, marcar);
     const archivos = archivosDe(form);
-    const grande = archivos.filter(function (f) { return f.size > APP.data.maxAdjuntoMb * 1024 * 1024; })[0];
-    if (grande) faltan.push('"' + grande.name + '" supera ' + APP.data.maxAdjuntoMb + ' MB');
     if (faltan.length) {
-      toast('Revisa los campos: ' + faltan.join(', '), 'bad');
+      toast('Revisa los campos: ' + faltan.slice(0, 6).join(', ') + (faltan.length > 6 ? '… (' + faltan.length + ')' : ''), 'bad');
       const primero = form.querySelector('.invalid');
       if (primero) primero.focus();
       return;
@@ -521,30 +602,60 @@
 
   /* ---------- Adjuntos ---------- */
 
-  /** Selector de archivos y fotos (se suben al guardar). */
+  /** Selector de archivos y fotos: se pueden elegir varias veces y se acumulan; se suben al guardar. */
   function adjuntarHtml(etapaId) {
     return '<div class="files" data-files>' +
       '<label class="files-drop"><input type="file" name="adjuntos" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip">' +
         '<span class="files-icon" aria-hidden="true">📎</span>' +
-        '<span><b>Adjuntar archivos o fotos</b><small>Hasta ' + APP.data.maxAdjuntoMb + ' MB por archivo · quedan visibles para todas las áreas</small></span>' +
+        '<span><b>Adjuntar uno o más archivos o fotos</b><small>Puedes elegir varias veces · hasta ' + APP.data.maxAdjuntoMb +
+          ' MB por archivo · quedan visibles para todas las áreas</small></span>' +
       '</label>' +
       '<ul class="files-list" data-files-list></ul>' +
     '</div>';
   }
 
-  function archivosDe(form) {
-    const input = form.querySelector('input[name=adjuntos]');
-    return input ? Array.prototype.slice.call(input.files) : [];
+  function archivosDe(raiz) {
+    return Array.prototype.reduce.call(raiz.querySelectorAll('[data-files]'), function (acc, caja) {
+      return acc.concat(caja._archivos || []);
+    }, []);
   }
 
-  // Muestra los archivos elegidos
+  function limpiarArchivos(raiz) {
+    raiz.querySelectorAll('[data-files]').forEach(function (caja) { caja._archivos = []; pintarArchivos(caja); });
+  }
+
+  function pintarArchivos(caja) {
+    const lista = caja._archivos || [];
+    caja.querySelector('[data-files-list]').innerHTML = lista.map(function (f, i) {
+      return '<li>' + (f.type.indexOf('image/') === 0 ? '🖼️ ' : '📄 ') + esc(f.name) +
+        ' <small>' + (f.size / 1024 / 1024).toFixed(1) + ' MB</small>' +
+        ' <button type="button" class="files-quitar" data-quitar-archivo="' + i + '" aria-label="Quitar ' + esc(f.name) + '">✕</button></li>';
+    }).join('') + (lista.length > 1 ? '<li class="files-total">' + lista.length + ' archivos seleccionados</li>' : '');
+  }
+
+  // Acumula los archivos elegidos (cada selección se suma a las anteriores)
   document.addEventListener('change', function (ev) {
     if (ev.target.name !== 'adjuntos') return;
-    const lista = ev.target.closest('[data-files]').querySelector('[data-files-list]');
-    lista.innerHTML = Array.prototype.map.call(ev.target.files, function (f) {
-      return '<li>' + (f.type.indexOf('image/') === 0 ? '🖼️ ' : '📄 ') + esc(f.name) +
-        ' <small>' + (f.size / 1024 / 1024).toFixed(1) + ' MB</small></li>';
-    }).join('');
+    const caja = ev.target.closest('[data-files]');
+    caja._archivos = caja._archivos || [];
+    Array.prototype.forEach.call(ev.target.files, function (f) {
+      if (f.size > APP.data.maxAdjuntoMb * 1024 * 1024) {
+        toast('"' + f.name + '" supera ' + APP.data.maxAdjuntoMb + ' MB y no se agregó.', 'bad');
+        return;
+      }
+      const repetido = caja._archivos.some(function (x) { return x.name === f.name && x.size === f.size; });
+      if (!repetido) caja._archivos.push(f);
+    });
+    ev.target.value = '';
+    pintarArchivos(caja);
+  });
+
+  document.addEventListener('click', function (ev) {
+    const b = ev.target.closest('[data-quitar-archivo]');
+    if (!b) return;
+    const caja = b.closest('[data-files]');
+    caja._archivos.splice(Number(b.dataset.quitarArchivo), 1);
+    pintarArchivos(caja);
   });
 
   APP.adjuntosNuevos = {};
@@ -656,11 +767,7 @@
   function abrirFactibilidad(num) {
     const s = APP.data.solicitudes.filter(function (x) { return x.numero === num; })[0];
     if (!s) return;
-    const resumenPmo = APP.data.preguntasPmo.map(function (p) {
-      const v = s.factibilidad[p.id];
-      if (!v || v === 'N/A') return '';
-      return '<div class="kv"><span>' + esc(p.texto) + '</span><b>' + esc(v) + '</b></div>';
-    }).join('');
+
     const m = document.getElementById('modal');
     m.innerHTML = '<div class="modal wide" role="dialog" aria-modal="true">' +
       '<div class="modal-head"><div><div class="req-num">' + esc(s.numero) + ' · ' + esc(s.proyecto) + '</div>' +
@@ -668,8 +775,10 @@
         '<button class="btn btn-ghost btn-sm" data-cancelar aria-label="Cerrar">✕</button></div>' +
       '<div class="card-body">' +
         '<details class="more" open><summary>Solicitud del PMO</summary>' +
-          '<div class="kvs"><div class="kv"><span>Material</span><b>' + esc(s.material + ' · ' + s.tipo + ' · ' + s.subfamilia) + '</b></div>' +
-          '<div class="kv"><span>Solicitante</span><b>' + esc(s.solicitante) + '</b></div>' + resumenPmo + '</div>' +
+          '<div class="kvs"><div class="kv"><span>Solicitante</span><b>' + esc(s.solicitante) + '</b></div>' +
+          '<div class="kv"><span>Destino</span><b>' + esc(s.destino) + '</b></div>' +
+          '<div class="kv"><span>¿Requiere embalaje especial?</span><b>' + esc(s.embalaje || '—') + '</b></div></div>' +
+          codigosTablaHtml(s) +
         '</details>' +
         (s.tydRespondida ? '<div class="notice" style="margin-top:14px">Respondida por ' + esc(s.tydPor) + ' · ' + esc(s.tydFecha) +
           '. Puedes actualizar las respuestas mientras T&D no apruebe.</div>' : '') +
@@ -726,7 +835,9 @@
     const q = norm(APP.busqueda);
     if (q) {
       lista = lista.filter(function (s) {
-        return norm([s.numero, s.proyecto, s.material, s.tipo, s.subfamilia, s.solicitante, s.estado].join(' ')).indexOf(q) >= 0;
+        return norm([s.numero, s.proyecto, s.solicitante, s.estado].concat(s.codigos.map(function (c) {
+          return c.material + ' ' + c.tipo + ' ' + c.subfamilia;
+        })).join(' ')).indexOf(q) >= 0;
       });
     }
 
@@ -785,6 +896,17 @@
     return '<div class="tl">' + html + '</div>';
   }
 
+  /** Tabla con los códigos de la solicitud (visible para todas las áreas). */
+  function codigosTablaHtml(s) {
+    const cols = APP.data.preguntasPmo;
+    return '<div class="tabla-wrap"><table class="tabla-codigos"><thead><tr><th>#</th><th>Material · Tipo · Subfamilia</th>' +
+      cols.map(function (p) { return '<th>' + esc(p.texto.split('=')[0]) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      s.codigos.map(function (c) {
+        return '<tr><td><b>' + c.item + '</b></td><td>' + esc(c.material + ' · ' + c.tipo + ' · ' + c.subfamilia) + '</td>' +
+          cols.map(function (p) { return '<td>' + esc(c.valores[p.id] || '—') + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
   function opcionesPmo(id) {
     const p = APP.data.preguntasPmo.filter(function (x) { return x.id === id; })[0];
     return p ? p.opciones || [] : [];
@@ -831,10 +953,14 @@
           (vista === 'LIBERACION_PMO' ?
             '<div class="field full"><div class="notice">Revisa la factibilidad de T&D (en <b>Detalle</b> o en 📄 Factibilidad) y la aprobación de Costos. ' +
               'Al liberar, la solicitud pasa a ' + esc(sig ? sig.nombre : 'la siguiente etapa') + '.</div></div>' +
-            '<div class="field full"><label>Empaquetado <span class="req">*</span></label><select class="select" name="empaquetado">' +
-              '<option value="">Selecciona…</option>' + opcionesPmo('empaquetado').map(function (o) {
-                return '<option' + (s.factibilidad.empaquetado === o ? ' selected' : '') + '>' + esc(o) + '</option>';
-              }).join('') + '</select><span class="hint">Obligatorio para liberar. Operaciones Portuarias valida el PAK.</span></div>' : '') +
+            s.codigos.map(function (c) {
+              return '<div class="field"><label>Empaquetado · Código ' + c.item + ' <span class="req">*</span></label>' +
+                '<select class="select" data-emp-item="' + c.item + '">' +
+                '<option value="">Selecciona…</option>' + opcionesPmo('empaquetado').map(function (o) {
+                  return '<option' + (c.valores.empaquetado === o ? ' selected' : '') + '>' + esc(o) + '</option>';
+                }).join('') + '</select><span class="hint">' + esc(c.material + ' · ' + c.tipo + ' · ' + c.subfamilia) + '</span></div>';
+            }).join('') +
+            '<div class="field full"><span class="hint">El empaquetado de cada código es obligatorio para liberar. Operaciones Portuarias valida el PAK.</span></div>' : '') +
           '<div class="field"><label>Estado</label><select class="select" name="estado">' +
             etapa(vista).estados.map(function (e) {
               const txt = e === 'Aprobado' ? (vista === 'LIBERACION_PMO' ? 'Liberar (Aprobado)' : vista === 'PLANIFICACION' ? 'OK (Aprobado)' : e) : e;
@@ -871,21 +997,20 @@
         '<div class="req-num">' + esc(s.numero) + '</div>' +
         '<div class="req-title">' + esc(s.proyecto) + '</div>' +
         '<div class="req-meta">' +
-          '<span>Material: <b>' + esc(s.material) + '</b></span>' +
-          '<span>Tipo: <b>' + esc(s.tipo) + '</b></span>' +
-          '<span>Subfamilia: <b>' + esc(s.subfamilia) + '</b></span>' +
+          '<span>Códigos: <b>' + s.codigos.length + '</b></span>' +
+          '<span>Material: <b>' + esc(s.codigos.map(function (c) { return c.material; }).join(', ')) + '</b></span>' +
           '<span>Solicitante: <b>' + esc(s.solicitante) + '</b></span>' +
           '<span>' + esc(s.fecha) + '</span>' +
           '<span class="tag">' + esc(s.destino) + '</span>' +
           '<span class="tag ' + (s.tydRespondida ? 'ok' : 'warn') + '">Factibilidad T&D: ' + (s.tydRespondida ? 'respondida' : 'pendiente') + '</span>' +
           (s.embalaje ? '<span class="tag">Embalaje especial: ' + esc(s.embalaje) + '</span>' : '') +
-          (s.factibilidad.empaquetado ? '<span class="tag ok">Empaquetado: ' + esc(s.factibilidad.empaquetado) + '</span>' : '') +
+          (s.codigos.every(function (c) { return c.valores.empaquetado; }) ? '<span class="tag ok">Empaquetado asignado</span>' : '') +
         '</div></div>' +
         '<span class="pill ' + clasePill(s.estado) + '">' + esc(s.estado) + '</span>' +
       '</div>' +
-      tl + accion + adjuntosHtml(s) + links +
+      codigosTablaHtml(s) + tl + accion + adjuntosHtml(s) + links +
       '<details class="more"><summary>Detalle, solicitud, factibilidad y comentarios</summary>' +
-        resumenHtml('Solicitud PMO', APP.data.preguntasPmo, s.factibilidad) +
+
         (s.tydRespondida ? resumenHtml('Factibilidad T&D · ' + s.tydPor + ' · ' + s.tydFecha, APP.data.preguntas, s.factibilidad) :
           '<p class="hint">Factibilidad T&D: pendiente.</p>') +
         (notas ? '<div class="stage-notes">' + notas + '</div>' : '') + historial +
@@ -956,10 +1081,17 @@
     ev.preventDefault();
     const estado = form.elements.estado.value;
     const comentario = form.elements.comentario.value;
-    if (form.elements.empaquetado && estado === 'Aprobado' && !form.elements.empaquetado.value) {
-      form.elements.empaquetado.classList.add('invalid');
-      form.elements.empaquetado.focus();
-      toast('Indica el Empaquetado para liberar la solicitud.', 'bad');
+    const empaquetados = {};
+    const sinEmp = [];
+    form.querySelectorAll('[data-emp-item]').forEach(function (sel) {
+      sel.classList.remove('invalid');
+      empaquetados[sel.dataset.empItem] = sel.value;
+      if (!sel.value) sinEmp.push(sel);
+    });
+    if (estado === 'Aprobado' && sinEmp.length) {
+      sinEmp.forEach(function (sel) { sel.classList.add('invalid'); });
+      sinEmp[0].focus();
+      toast('Indica el Empaquetado de cada código para liberar la solicitud.', 'bad');
       return;
     }
     if (estado === 'Rechazado' && !comentario.trim()) {
@@ -980,6 +1112,6 @@
       })
       .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
       .actualizarEtapa(num, form.dataset.etapa, estado, comentario,
-        { empaquetado: form.elements.empaquetado ? form.elements.empaquetado.value : '' });
+        { empaquetados: empaquetados });
   });
 </script>
