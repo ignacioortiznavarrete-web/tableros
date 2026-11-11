@@ -3,13 +3,18 @@
 Web App que gestiona el flujo **lineal**
 
 ```
-Solicitud → PMO → T&D → Costos → Liberación PMO → Operaciones Portuarias* → Planificación → Producción → Codificación → Operaciones
+PMO (análisis) → T&D → Costos → Operaciones Portuarias* → Producción → PMO (validación) → Codificación → Operaciones
 ```
 
-- **Liberación PMO**: con el OK de T&D y Costos, la solicitud vuelve al PMO, que revisa la factibilidad,
-  agrega el **Empaquetado** (obligatorio) y la libera.
+- **PMO** es una sola etapa (un nodo en la línea de tiempo) con dos instancias:
+  - *Análisis*: **En análisis**, **Enviar a Factibilidad** (→ T&D), **Enviar a Costos** (→ Costos; T&D queda
+    *Omitido*), **Cancelado** (termina la solicitud; exige motivo).
+  - *Validación* (2ª instancia, antes de Codificación): **En análisis**, **Solicitar creación códigos**
+    (→ Codificación; exige empaquetados completos), **Cancelado**.
 - \* **Operaciones Portuarias** (hoja `Exportacion`) valida el PAK; sólo si el *Destino* incluye Exportación.
-- **Planificación** visualiza la solicitud y da *OK*, *Pendiente* o *Rechazado*.
+- Ya no existen *Liberación PMO* ni *Planificación*: las solicitudes que estaban ahí pasan a PMO (validación)
+  y a Producción, respectivamente.
+- Una solicitud cancelada se reabre editándola (vuelve a PMO · en análisis).
 
 Todo se registra en la planilla *Tableros*.
 
@@ -62,10 +67,14 @@ Todo se registra en la planilla *Tableros*.
   - **Familia, Sustrato y Acabado salen de la hoja Reglas** según el material de cada código: Familia =
     columnas C–D, Acabado = columnas J–K (sólo los acabados de ese material), Sustrato según el tipo de
     material (Z1xx = PB, Z8xx = MDP, Z2xx = MDF).
-  - Espesor, Ancho, Largo y Diseño se buscan en `Catalogos.gs`. El Empaquetado es opcional al crear y
-    **obligatorio para cada código** en la Liberación PMO.
+  - Espesor, Ancho, Largo y Diseño se buscan en `Catalogos.gs`.
+  - **Desnudos** (GRUPO = C en la columna L de Reglas) no llevan Diseño ni Textura (quedan *N/A*).
+  - **Empaquetados**: cada código puede tener varios, cada uno con destino, empaquetado (catálogo, filtrado
+    por destino) y **cantidad de piezas**. Si el destino es Nacional y Exportación se indican ambos. Son
+    opcionales al crear y obligatorios para *Solicitar creación códigos* (se completan con *Editar solicitud*,
+    que en las dos instancias del PMO no reinicia el flujo).
 - **Archivos y fotos**: el PMO (al crear/editar o en cualquier momento), T&D (al responder la factibilidad
-  o en su etapa) y Costos (en su etapa) pueden adjuntar **uno o más archivos** (se pueden elegir varias
+  o en su etapa) y Costos (en su etapa, desde el mismo panel donde cambia el estado) pueden adjuntar **uno o más archivos** (se pueden elegir varias
   veces y se acumulan; cada uno se puede quitar antes de guardar), de hasta 20 MB cada uno. Se guardan en
   `<carpeta del proyecto>/Adjuntos`, se registran en la hoja `Adjuntos` y se ven en la tarjeta de la
   solicitud en todas las áreas (las fotos con miniatura).
@@ -93,26 +102,23 @@ Todo se registra en la planilla *Tableros*.
 
   | Etapa | Responsable |
   |---|---|
-  | PMO (crea, aprueba y libera) | jose.ortiz@masisa.com |
+  | PMO (crea, analiza y valida) | jose.ortiz@masisa.com |
   | T&D (responde la factibilidad) | **por definir** |
   | Costos | giovanna.espinoza@masisa.com |
   | Operaciones Portuarias (si es exportación) | **por definir** |
-  | Planificación | codificacion.corporativa@masisa.com |
   | Producción | ignacio.ortiznavarrete@gmail.com |
   | Codificación | codificacion.corporativa@masisa.com |
   | Operaciones | ramiro.gonzalez@masisa.com |
 
-  Sólo el responsable puede cambiar el estado (*Pendiente, En revisión, Aprobado, Rechazado*) y
-  comentar, y sólo cuando la solicitud está en su etapa. Al **aprobar** pasa a la siguiente etapa
+  Sólo el responsable puede cambiar el estado (PMO: los suyos; el resto: *Pendiente, En revisión, Aprobado,
+  Rechazado*) y comentar, y sólo cuando la solicitud está en su etapa. Al **aprobar** pasa a la siguiente etapa
   y se envía un correo al siguiente responsable; **rechazar** exige comentario.
 - **Rol Administrador** (`CONFIG.ADMINS`, hoy `giovanna.espinoza@masisa.com`): puede crear,
   editar y aprobar/rechazar en todas las etapas para probar el flujo. Se ve con la etiqueta
   *Administrador* en la cabecera. Quitar el correo de `ADMINS` cuando termine la prueba.
-- **Edición por el PMO**: en cualquier etapa (incluso rechazada o finalizada) el PMO puede usar
-  *✎ Editar solicitud* para cambiar proyecto, solicitante, material, exportación/producción y
-  factibilidad (se valida igual que al crear). Si la solicitud ya había pasado la aprobación del PMO,
-  **vuelve a T&D**: esa etapa queda *Pendiente* y las
-  posteriores quedan *Reiniciado* hasta que el flujo las alcance de nuevo. El archivo de factibilidad
-  se reescribe (y se mueve si cambió solicitante/proyecto), y el cambio queda en `Historial`.
+- **Edición por el PMO**: en cualquier etapa el PMO puede usar *✎ Editar solicitud* (datos generales, códigos,
+  empaquetados). En sus dos instancias (análisis y validación) no reinicia el flujo; en cualquier otra etapa,
+  o si estaba cancelada, la solicitud **vuelve a PMO (en análisis)** y las etapas siguientes quedan
+  *Reiniciado*. El archivo se reescribe (y se mueve si cambió solicitante/proyecto) y el cambio queda en `Historial`.
 - **Griffing**: la columna y la hoja ya existen; se integrará más adelante
   (los archivos podrán guardarse en la misma carpeta `<Solicitante>/<Proyecto>`).

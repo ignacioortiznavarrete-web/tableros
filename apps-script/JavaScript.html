@@ -48,8 +48,22 @@
   /** La etapa `id` tiene trabajo pendiente en la solicitud `s`. */
   function pendienteEn(s, id) {
     const st = estadoDe(s, id);
-    return s.etapaActual === etapa(id).paso && st.aplica && st.estado !== 'Aprobado';
+    return s.etapaActual === etapa(id).paso && st.aplica && !completado(id, st.estado);
   }
+  /** Tipo de acción de un estado en una etapa: aprobar | rechazar | cancelar | pendiente. */
+  function accionDe(id, estado) {
+    const a = (etapa(id).acciones || []).filter(function (x) { return x.estado === estado; })[0];
+    return a || { tipo: estado === 'Aprobado' ? 'aprobar' : estado === 'Rechazado' ? 'rechazar' : 'pendiente' };
+  }
+  function completado(id, estado) { return estado === 'Omitido' || accionDe(id, estado).tipo === 'aprobar'; }
+  /** Etapas que se muestran en la vista `id` (la vista PMO incluye su 2ª instancia). */
+  function etapasDeVista(id) {
+    return [id].concat(APP.data.etapas.filter(function (e) { return e.vista === id; }).map(function (e) { return e.id; }));
+  }
+  function pendienteEnVista(s, id) {
+    return etapasDeVista(id).filter(function (x) { return pendienteEn(s, x); })[0] || '';
+  }
+
   function etiquetaCondicion(c) {
     return c === 'exportacion' ? 'Si incluye exportación' : '';
   }
@@ -61,7 +75,8 @@
 
   function clasePill(estado) {
     const e = String(estado || '').toLowerCase();
-    if (e.indexOf('rechaz') >= 0) return 'bad';
+    if (e.indexOf('rechaz') >= 0 || e.indexOf('cancel') >= 0) return 'bad';
+    if (e.indexOf('omitid') >= 0) return '';
     if (e.indexOf('aprob') >= 0 || e.indexOf('finaliz') >= 0) return 'ok';
     if (e.indexOf('revisi') >= 0) return 'info';
     if (e) return 'warn';
@@ -103,7 +118,7 @@
   function renderFlow() {
     const sols = APP.data.solicitudes;
     function nodo(e, num, sub) {
-      const n = sols.filter(function (s) { return pendienteEn(s, e.id); }).length;
+      const n = sols.filter(function (s) { return pendienteEnVista(s, e.id); }).length;
       const cls = [sub ? 'flow-sub' : 'flow-step'];
       if (e.id === APP.vista) cls.push('active');
       if (n) cls.push('has-work');
@@ -124,8 +139,10 @@
       '<span class="flow-meta">' + sols.length + ' en total</span>' +
       (esMio('PMO') ? '<span class="flow-mine">Tu etapa</span>' : '') + '</button>';
 
-    APP.data.pasos.forEach(function (p, i) {
-      const num = String(i + 1);
+    let k = 0;
+    APP.data.pasos.forEach(function (p) {
+      if (p.etapas.every(function (id) { return etapa(id).vista; })) return;   // 2ª instancia del PMO: va en el nodo PMO
+      const num = String(++k);
       if (p.etapas.length === 1) { html += nodo(etapa(p.etapas[0]), num, false); return; }
       html += '<div class="flow-step split">' +
         '<div class="flow-split">' +
@@ -241,7 +258,8 @@
         control = '<input class="input" type="' + (p.tipo === 'number' ? 'number' : p.tipo) +
           '" step="any" name="f_' + p.id + '" value="' + esc(actual) + '">';
       }
-      return titulo + '<div class="field' + full + '"' + dep + '><label>' + esc(p.texto) + req + '</label>' + control + '</div>';
+      return titulo + '<div class="field' + full + '"' + dep + (p.soloRecubiertos ? ' data-solo-recubiertos' : '') + '><label>' +
+        esc(p.texto) + req + '</label>' + control + '</div>';
     }).join('') + (seccionActual === null ? '' : '</div>');
   }
 
@@ -364,9 +382,53 @@
         '<div class="field"><label>Subfamilia <span class="req">*</span></label>' +
           '<select class="select" name="subfamilia" disabled><option value="">Primero elige el tipo</option></select></div>' +
         '<div class="match" data-match>✓ <span></span></div>' +
+        '<div class="field full" data-desnudo hidden><span class="hint">Material desnudo: no lleva Diseño ni Textura.</span></div>' +
       '</div>' +
       preguntasHtml(APP.data.preguntasPmo, c ? c.valores : {}, { sinTitulo: true }) +
+      '<div class="emp-box">' +
+        '<div class="emp-title">Empaquetado y cantidad de piezas <span class="hint">· uno o más por destino</span></div>' +
+        '<div class="emp-rows" data-emps>' + ((c && c.empaquetados) || []).map(empaquetadoHtml).join('') + '</div>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-agregar-emp>＋ Agregar empaquetado</button>' +
+      '</div>' +
     '</div>';
+  }
+
+  /** Fila de empaquetado: destino + empaquetado (catálogo) + cantidad de piezas. */
+  function empaquetadoHtml(e) {
+    e = e || {};
+    return '<div class="emp-row" data-emp>' +
+      '<select class="select" data-emp-destino>' + APP.data.destinos.map(function (d) {
+        return '<option' + (e.destino === d ? ' selected' : '') + '>' + esc(d) + '</option>';
+      }).join('') + '</select>' +
+      '<select class="select" data-emp-tipo>' + opcionesEmpaquetado(e.destino || APP.data.destinos[0], e.empaquetado) + '</select>' +
+      '<input class="input" type="number" min="1" step="1" placeholder="Piezas" data-emp-piezas value="' + esc(e.piezas || '') + '">' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-quitar-emp aria-label="Quitar empaquetado">✕</button>' +
+    '</div>';
+  }
+
+  /** Empaquetados del catálogo según el destino: E… para Exportación, N… para Nacional (I… y R… en ambos). */
+  function opcionesEmpaquetado(destino, actual) {
+    const pref = destino === 'Exportación' ? 'E' : 'N';
+    return '<option value="">Empaquetado…</option>' + APP.data.empaquetados.filter(function (o) {
+      return o.charAt(0) === pref || /^[IR]/.test(o) || o === actual;
+    }).map(function (o) { return '<option' + (o === actual ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('');
+  }
+
+  /** Asegura una fila de empaquetado por cada destino elegido en la solicitud. */
+  function sincronizarEmpaquetados(form) {
+    const destinos = destinosMarcados(form);
+    form.querySelectorAll('[data-codigo]').forEach(function (card) {
+      const caja = card.querySelector('[data-emps]');
+      // quita las filas vacías de destinos que ya no están marcados
+      caja.querySelectorAll('[data-emp]').forEach(function (row) {
+        const vacia = !row.querySelector('[data-emp-tipo]').value && !row.querySelector('[data-emp-piezas]').value;
+        if (vacia && destinos.indexOf(row.querySelector('[data-emp-destino]').value) < 0) row.remove();
+      });
+      destinos.forEach(function (d) {
+        const hay = Array.prototype.some.call(caja.querySelectorAll('[data-emp-destino]'), function (x) { return x.value === d; });
+        if (!hay) caja.insertAdjacentHTML('beforeend', empaquetadoHtml({ destino: d }));
+      });
+    });
   }
 
   /** Activa la búsqueda de material y los campos derivados (Familia, Sustrato, Acabado) de una tarjeta. */
@@ -428,6 +490,11 @@
         acabados.map(function (a) { return '<option' + (a === previo ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('');
       selAc.disabled = !acabados.length;
       if (acabados.length === 1) selAc.value = acabados[0];
+      // Desnudos (GRUPO C en Reglas): sin Diseño ni Textura
+      const desnudo = !!fila && fila.g === 'C';
+      card.querySelectorAll('[data-solo-recubiertos]').forEach(function (f) { f.hidden = desnudo; });
+      const aviso = card.querySelector('[data-desnudo]');
+      if (aviso) aviso.hidden = !desnudo;
     }
     inMat.addEventListener('change', onMaterial);
     inMat.addEventListener('input', function () { if (filasMaterial().length || !inMat.value) onMaterial(); });
@@ -460,6 +527,18 @@
       if (!valido) marcar(card.querySelector('[name=material]'), 'Código ' + n + ': material / tipo / subfamilia');
     }
     recolectar(card, APP.data.preguntasPmo, c.respuestas, marcar || function () {}, 'Código ' + n + ': ');
+    c.empaquetados = [];
+    card.querySelectorAll('[data-emp]').forEach(function (row) {
+      const e = {
+        destino: row.querySelector('[data-emp-destino]').value,
+        empaquetado: row.querySelector('[data-emp-tipo]').value,
+        piezas: row.querySelector('[data-emp-piezas]').value.trim()
+      };
+      if (!e.empaquetado && !e.piezas) return;   // fila vacía: se ignora
+      if (marcar && !e.empaquetado) marcar(row.querySelector('[data-emp-tipo]'), 'Código ' + n + ': empaquetado (' + e.destino + ')');
+      if (marcar && !(Number(e.piezas) > 0)) marcar(row.querySelector('[data-emp-piezas]'), 'Código ' + n + ': piezas (' + e.destino + ')');
+      c.empaquetados.push(e);
+    });
     return c;
   }
 
@@ -494,14 +573,23 @@
     renumerarCodigos(form);
 
     form.addEventListener('click', function (ev) {
-      if (ev.target.closest('[data-agregar-codigo]')) { agregarCodigo(form); return; }
+      if (ev.target.closest('[data-agregar-codigo]')) { agregarCodigo(form); sincronizarEmpaquetados(form); return; }
+      const addEmp = ev.target.closest('[data-agregar-emp]');
+      if (addEmp) {
+        const usados = destinosMarcados(form);
+        addEmp.previousElementSibling.insertAdjacentHTML('beforeend', empaquetadoHtml({ destino: usados[0] || APP.data.destinos[0] }));
+        return;
+      }
+      const qEmp = ev.target.closest('[data-quitar-emp]');
+      if (qEmp) { qEmp.closest('[data-emp]').remove(); return; }
       const card = ev.target.closest('[data-codigo]');
       if (!card) return;
       if (ev.target.closest('[data-quitar]')) {
         if (form.querySelectorAll('[data-codigo]').length > 1) { card.remove(); renumerarCodigos(form); }
       } else if (ev.target.closest('[data-duplicar]')) {
         const d = datosCodigo(card, 0, null);
-        agregarCodigo(form, card, { material: d.material, tipo: d.tipo, subfamilia: d.subfamilia, valores: d.respuestas });
+        agregarCodigo(form, card, { material: d.material, tipo: d.tipo, subfamilia: d.subfamilia, valores: d.respuestas,
+          empaquetados: d.empaquetados });
       }
     });
 
@@ -515,8 +603,18 @@
       });
       form.querySelector('[data-ruta]').innerHTML = '<b>Recorrido:</b> Solicitud → ' + pasos.map(esc).join(' → ');
     }
-    form.querySelectorAll('input[name=destino]').forEach(function (c) { c.addEventListener('change', onRuta); });
+    form.querySelectorAll('input[name=destino]').forEach(function (c) {
+      c.addEventListener('change', function () { onRuta(); sincronizarEmpaquetados(form); });
+    });
+    // al cambiar el destino de una fila de empaquetado, filtra el catálogo
+    form.addEventListener('change', function (ev) {
+      const d = ev.target.closest('[data-emp-destino]');
+      if (!d) return;
+      const sel = d.closest('[data-emp]').querySelector('[data-emp-tipo]');
+      sel.innerHTML = opcionesEmpaquetado(d.value, sel.value);
+    });
     onRuta();
+    sincronizarEmpaquetados(form);
     form.addEventListener('reset', function () {
       setTimeout(function () {
         onRuta();
@@ -524,6 +622,7 @@
         caja.innerHTML = codigoHtml(1, null, form.dataset.dl);
         initCodigo(caja.firstChild, null);
         renumerarCodigos(form);
+        sincronizarEmpaquetados(form);
         limpiarArchivos(form);
       }, 0);
     });
@@ -552,7 +651,21 @@
     if (!datos.embalaje) marcar(el.embalaje, '¿Requiere embalaje especial?');
     if (!datos.destino.length) marcar(form.querySelector('[data-multi-txt]'), 'Destino del producto');
     form.querySelectorAll('[data-codigo]').forEach(function (card, i) {
-      datos.codigos.push(datosCodigo(card, i + 1, marcar));
+      const c = datosCodigo(card, i + 1, marcar);
+      // Si indicó empaquetados y el destino es Nacional y Exportación, debe indicar ambos
+      c.empaquetados.forEach(function (e) {
+        if (datos.destino.indexOf(e.destino) < 0) {
+          marcar(card.querySelector('[data-agregar-emp]'), 'Código ' + (i + 1) + ': empaquetado con destino ' + e.destino + ' no elegido');
+        }
+      });
+      if (c.empaquetados.length) {
+        datos.destino.forEach(function (d) {
+          if (!c.empaquetados.some(function (e) { return e.destino === d; })) {
+            marcar(card.querySelector('[data-agregar-emp]'), 'Código ' + (i + 1) + ': empaquetado y piezas para ' + d);
+          }
+        });
+      }
+      datos.codigos.push(c);
     });
     const archivos = archivosDe(form);
     if (faltan.length) {
@@ -698,7 +811,8 @@
   /** Etapa con la que el usuario adjunta en esta solicitud (o '' si no puede). */
   function etapaAdjuntoPara(s, vista) {
     const permitidas = APP.data.etapasAdjuntos;
-    if (permitidas.indexOf(vista) >= 0 && vista !== 'PMO' && esMio(vista) && pendienteEn(s, vista)) return vista;
+    const real = pendienteEnVista(s, vista);
+    if (real && permitidas.indexOf(real) >= 0 && real !== 'PMO' && esMio(real)) return real;
     if (esMio('PMO')) return 'PMO';
     return permitidas.filter(function (id) { return id !== 'PMO' && esMio(id) && pendienteEn(s, id); })[0] || '';
   }
@@ -725,7 +839,7 @@
     m.innerHTML = '<div class="modal" role="dialog" aria-modal="true">' +
       '<div class="check">✓</div><h3>Solicitud ingresada</h3>' +
       '<div class="num">' + esc(res.numero) + '</div>' +
-      '<p>Se creó el archivo de factibilidad con la solicitud del PMO. Tras la aprobación del PMO, T&D completará la factibilidad técnica.</p>' +
+      '<p>Se creó el archivo con la solicitud. Queda <b>En análisis</b> en el PMO, que la envía a Factibilidad (T&D) o a Costos.</p>' +
       '<div class="row">' +
         '<a class="btn btn-ghost" target="_blank" href="' + esc(res.carpetaUrl) + '">Abrir carpeta</a>' +
         '<a class="btn btn-ghost" target="_blank" href="' + esc(res.factibilidadUrl) + '">Ver factibilidad</a>' +
@@ -745,17 +859,15 @@
   function abrirEdicion(num) {
     const s = APP.data.solicitudes.filter(function (x) { return x.numero === num; })[0];
     if (!s) return;
-    const reinicia = s.etapaActual !== 'PMO';
+    const reinicia = s.etapaActual !== 'PMO' && s.etapaActual !== 'PMO_VALIDACION';
     const primero = APP.data.pasos[1];
     const m = document.getElementById('modal');
     m.innerHTML = '<div class="modal wide" role="dialog" aria-modal="true">' +
       '<div class="modal-head"><div><div class="req-num">' + esc(s.numero) + '</div><h3>Editar solicitud</h3></div>' +
         '<button class="btn btn-ghost btn-sm" data-cancelar aria-label="Cerrar">✕</button></div>' +
       '<div class="notice' + (reinicia ? ' warn' : '') + '">' +
-        (reinicia ? '<b>Atención:</b> al guardar, la solicitud vuelve a <b>' + esc(primero.nombre) + '</b> (' +
-            esc(primero.etapas.map(function (id) { return etapa(id).nombre; }).join(' y ')) +
-            ') y se reinician todas las aprobaciones posteriores.'
-          : 'La solicitud aún está en PMO; los cambios no reinician el flujo.') +
+        (reinicia ? '<b>Atención:</b> al guardar, la solicitud vuelve al <b>PMO (en análisis)</b> y se reinician las etapas siguientes.'
+          : 'La solicitud está en PMO; los cambios no reinician el flujo.') +
       '</div>' + formularioHtml(s) + '</div>';
     m.hidden = false;
     m.onclick = function (ev) {
@@ -830,7 +942,7 @@
   function vistaEtapa(id) {
     const e = etapa(id);
     const todas = APP.data.solicitudes;
-    const enEtapa = todas.filter(function (s) { return pendienteEn(s, id); });
+    const enEtapa = todas.filter(function (s) { return pendienteEnVista(s, id); });
     let lista = APP.filtro === 'etapa' ? enEtapa : todas;
     const q = norm(APP.busqueda);
     if (q) {
@@ -843,8 +955,7 @@
 
     const head = '<div class="view-head"><div>' +
       '<h1>' + esc(e.nombre) + '</h1>' +
-      '<p>' + (APP.data.pasos.filter(function (p) { return p.id === e.paso; })[0].etapas.length > 1 ?
-          'Liberación en paralelo · ' : '') +
+      '<p>' + (etapasDeVista(id).length > 1 ? 'Análisis y validación (2ª instancia) · ' : '') +
         (e.condicion ? esc(etiquetaCondicion(e.condicion)) + ' · ' : '') +
         'Responsable: ' + esc(e.emails.join(', ') || 'sin definir') +
         (esMio(id) ? ' · <b style="color:var(--primary-2)">Puedes cambiar el estado y comentar</b>' : ' · Sólo lectura') + '</p>' +
@@ -868,8 +979,9 @@
     const st = estadoDe(s, e.id);
     let cls = '', icon = num, estado = '—';
     if (!st.aplica) { cls = 'na'; estado = 'No aplica'; icon = '–'; }
-    else if (st.estado === 'Aprobado') { cls = 'done'; icon = '✓'; estado = 'Aprobado'; }
-    else if (st.estado === 'Rechazado') { cls = 'rejected'; icon = '✕'; estado = 'Rechazado'; }
+    else if (st.estado === 'Omitido') { cls = 'na'; icon = '–'; estado = 'Omitido'; }
+    else if (completado(e.id, st.estado)) { cls = 'done'; icon = '✓'; estado = st.estado; }
+    else if (['rechazar', 'cancelar'].indexOf(accionDe(e.id, st.estado).tipo) >= 0) { cls = 'rejected'; icon = '✕'; estado = st.estado; }
     else if (s.etapaActual === e.paso) { cls = 'current'; estado = st.estado || 'Pendiente'; }
     return { nombre: e.nombre, cls: cls, estado: estado, icon: icon };
   }
@@ -900,11 +1012,23 @@
   function codigosTablaHtml(s) {
     const cols = APP.data.preguntasPmo;
     return '<div class="tabla-wrap"><table class="tabla-codigos"><thead><tr><th>#</th><th>Material · Tipo · Subfamilia</th>' +
-      cols.map(function (p) { return '<th>' + esc(p.texto.split('=')[0]) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      cols.map(function (p) { return '<th>' + esc(p.texto.split('=')[0]) + '</th>'; }).join('') + '<th>Empaquetados</th></tr></thead><tbody>' +
       s.codigos.map(function (c) {
         return '<tr><td><b>' + c.item + '</b></td><td>' + esc(c.material + ' · ' + c.tipo + ' · ' + c.subfamilia) + '</td>' +
-          cols.map(function (p) { return '<td>' + esc(c.valores[p.id] || '—') + '</td>'; }).join('') + '</tr>';
+          cols.map(function (p) { return '<td>' + esc(c.valores[p.id] || '—') + '</td>'; }).join('') +
+          '<td>' + (c.empaquetados.length ? c.empaquetados.map(function (e) {
+            return esc((e.destino ? e.destino + ': ' : '') + e.empaquetado + (e.piezas ? ' · ' + e.piezas + ' pzas' : ''));
+          }).join('<br>') : '—') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
+  }
+
+  /** Cada código tiene empaquetado y piezas para cada destino de la solicitud. */
+  function empaquetadosCompletos(s) {
+    return s.codigos.every(function (c) {
+      return String(s.destino).split(' y ').every(function (d) {
+        return c.empaquetados.some(function (x) { return x.destino === d && x.empaquetado && Number(x.piezas) > 0; });
+      });
+    });
   }
 
   function opcionesPmo(id) {
@@ -936,41 +1060,48 @@
         '<input type="file" multiple hidden data-subir="' + esc(s.numero) + '" data-subir-etapa="' + esc(etapaAdjuntoPara(s, vista)) + '"></label>' : '') +
       '</div>';
 
-    const puedeActuar = APP.vista !== 'SOLICITUD' && pendienteEn(s, vista) && esMio(vista);
+    const real = APP.vista !== 'SOLICITUD' ? pendienteEnVista(s, vista) : '';
+    const puedeActuar = !!real && esMio(real);
     let accion = '';
     if (puedeActuar) {
-      const st = estadoDe(s, vista);
-      const paso = APP.data.pasos.filter(function (p) { return p.id === etapa(vista).paso; })[0];
-      const otras = paso.etapas.filter(function (id) { return id !== vista && estadoDe(s, id).estado !== 'Aprobado'; });
+      const st = estadoDe(s, real);
+      const e = etapa(real);
+      const paso = APP.data.pasos.filter(function (p) { return p.id === e.paso; })[0];
       const iPaso = APP.data.pasos.indexOf(paso);
       const sig = APP.data.pasos.slice(iPaso + 1).filter(function (p) {
         return !p.condicion || s[p.condicion];
       })[0];
-      accion = '<form class="act" data-num="' + esc(s.numero) + '" data-etapa="' + esc(vista) + '">' +
-        (vista === 'TYD' && !s.tydRespondida ? '<div class="notice warn" style="margin-bottom:10px">Para aprobar, primero responde la factibilidad técnica (botón <b>📝 Responder factibilidad</b>).</div>' : '') +
-        '<div class="act-title">✎ Actualizar etapa ' + esc(etapa(vista).nombre) + '</div>' +
+      function destinoDe(est) {
+        const a = accionDe(real, est);
+        if (a.tipo === 'aprobar') {
+          const p = a.saltarA ? APP.data.pasos.filter(function (x) { return x.id === a.saltarA; })[0] : sig;
+          return p ? '→ ' + p.nombre : '→ Finaliza';
+        }
+        return a.tipo === 'cancelar' ? '→ termina la solicitud' : a.tipo === 'rechazar' ? '(rechaza)' : '';
+      }
+      const faltanEmp = s.codigos.filter(function (c) {
+        return s.destino.split(' y ').some(function (d) {
+          return !c.empaquetados.some(function (x) { return x.destino === d && x.empaquetado && Number(x.piezas) > 0; });
+        });
+      }).map(function (c) { return c.item; });
+      const pideEmp = (e.acciones || []).some(function (a) { return a.estado === 'Solicitar creación códigos'; });
+      accion = '<form class="act" data-num="' + esc(s.numero) + '" data-etapa="' + esc(real) + '">' +
+        (real === 'TYD' && !s.tydRespondida ? '<div class="notice warn" style="margin-bottom:10px">Para aprobar, primero responde la factibilidad técnica (botón <b>📝 Responder factibilidad</b>).</div>' : '') +
+        (pideEmp ? '<div class="notice' + (faltanEmp.length ? ' warn' : '') + '" style="margin-bottom:10px">' +
+          '<b>2ª instancia del PMO:</b> revisa la factibilidad, los costos y los datos de cada código antes de solicitar la creación. ' +
+          (faltanEmp.length ? 'Falta empaquetado / cantidad de piezas (' + esc(s.destino) + ') en el código ' + faltanEmp.join(', ') +
+            ': complétalo con <b>✎ Editar solicitud</b> (no reinicia el flujo).' : 'Empaquetados completos.') + '</div>' : '') +
+        '<div class="act-title">✎ ' + esc(e.nombre) + '</div>' +
         '<div class="fields">' +
-          (vista === 'LIBERACION_PMO' ?
-            '<div class="field full"><div class="notice">Revisa la factibilidad de T&D (en <b>Detalle</b> o en 📄 Factibilidad) y la aprobación de Costos. ' +
-              'Al liberar, la solicitud pasa a ' + esc(sig ? sig.nombre : 'la siguiente etapa') + '.</div></div>' +
-            s.codigos.map(function (c) {
-              return '<div class="field"><label>Empaquetado · Código ' + c.item + ' <span class="req">*</span></label>' +
-                '<select class="select" data-emp-item="' + c.item + '">' +
-                '<option value="">Selecciona…</option>' + opcionesPmo('empaquetado').map(function (o) {
-                  return '<option' + (c.valores.empaquetado === o ? ' selected' : '') + '>' + esc(o) + '</option>';
-                }).join('') + '</select><span class="hint">' + esc(c.material + ' · ' + c.tipo + ' · ' + c.subfamilia) + '</span></div>';
-            }).join('') +
-            '<div class="field full"><span class="hint">El empaquetado de cada código es obligatorio para liberar. Operaciones Portuarias valida el PAK.</span></div>' : '') +
           '<div class="field"><label>Estado</label><select class="select" name="estado">' +
-            etapa(vista).estados.map(function (e) {
-              const txt = e === 'Aprobado' ? (vista === 'LIBERACION_PMO' ? 'Liberar (Aprobado)' : vista === 'PLANIFICACION' ? 'OK (Aprobado)' : e) : e;
-              return '<option value="' + esc(e) + '"' + ((st.estado || 'Pendiente') === e ? ' selected' : '') + '>' + esc(txt) + '</option>';
-            }).join('') + '</select>' +
-            '<span class="hint">' + (otras.length ? 'Al aprobar, espera la liberación de ' +
-              esc(otras.map(function (id) { return etapa(id).nombre; }).join(', ')) + '.' :
-              sig ? 'Al aprobar pasa a ' + esc(sig.nombre) + '.' : 'Al aprobar la solicitud se finaliza.') + '</span></div>' +
-          '<div class="field"><label>Comentario</label><textarea class="textarea" name="comentario" placeholder="Obligatorio si rechazas">' +
+            e.estados.map(function (x) {
+              const txt = x + (destinoDe(x) ? '  ' + destinoDe(x) : '');
+              return '<option value="' + esc(x) + '"' + ((st.estado || e.estados[0]) === x ? ' selected' : '') + '>' + esc(txt) + '</option>';
+            }).join('') + '</select></div>' +
+          '<div class="field"><label>Comentario</label><textarea class="textarea" name="comentario" placeholder="Obligatorio si rechazas o cancelas">' +
             esc(st.comentario || '') + '</textarea></div>' +
+          (APP.data.etapasAdjuntos.indexOf(real) >= 0 && real !== 'PMO' ?
+            '<div class="field full"><label>Adjuntar archivos (' + esc(e.nombre) + ')</label>' + adjuntarHtml(real) + '</div>' : '') +
         '</div>' +
         '<div class="actions"><button type="submit" class="btn btn-primary">Guardar estado</button></div>' +
         '</form>';
@@ -1004,7 +1135,8 @@
           '<span class="tag">' + esc(s.destino) + '</span>' +
           '<span class="tag ' + (s.tydRespondida ? 'ok' : 'warn') + '">Factibilidad T&D: ' + (s.tydRespondida ? 'respondida' : 'pendiente') + '</span>' +
           (s.embalaje ? '<span class="tag">Embalaje especial: ' + esc(s.embalaje) + '</span>' : '') +
-          (s.codigos.every(function (c) { return c.valores.empaquetado; }) ? '<span class="tag ok">Empaquetado asignado</span>' : '') +
+          (empaquetadosCompletos(s) ? '<span class="tag ok">Empaquetados completos</span>' :
+        '<span class="tag warn">Empaquetado incompleto</span>') +
         '</div></div>' +
         '<span class="pill ' + clasePill(s.estado) + '">' + esc(s.estado) + '</span>' +
       '</div>' +
@@ -1081,37 +1213,29 @@
     ev.preventDefault();
     const estado = form.elements.estado.value;
     const comentario = form.elements.comentario.value;
-    const empaquetados = {};
-    const sinEmp = [];
-    form.querySelectorAll('[data-emp-item]').forEach(function (sel) {
-      sel.classList.remove('invalid');
-      empaquetados[sel.dataset.empItem] = sel.value;
-      if (!sel.value) sinEmp.push(sel);
-    });
-    if (estado === 'Aprobado' && sinEmp.length) {
-      sinEmp.forEach(function (sel) { sel.classList.add('invalid'); });
-      sinEmp[0].focus();
-      toast('Indica el Empaquetado de cada código para liberar la solicitud.', 'bad');
-      return;
-    }
-    if (estado === 'Rechazado' && !comentario.trim()) {
+    const tipo = accionDe(form.dataset.etapa, estado).tipo;
+    if ((tipo === 'rechazar' || tipo === 'cancelar') && !comentario.trim()) {
       form.elements.comentario.classList.add('invalid');
       form.elements.comentario.focus();
-      toast('Debes dejar un comentario al rechazar.', 'bad');
+      toast('Debes dejar un comentario (motivo) al ' + (tipo === 'cancelar' ? 'cancelar.' : 'rechazar.'), 'bad');
       return;
     }
+    const archivos = archivosDe(form);
     const btn = form.querySelector('[type=submit]');
     const num = form.dataset.num;
     cargando(btn, true);
-    google.script.run
-      .withSuccessHandler(function (lista) {
-        APP.data.solicitudes = lista;
-        APP.foco = num;
-        render();
-        toast(num + ': estado actualizado a "' + estado + '"', 'ok');
-      })
-      .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
-      .actualizarEtapa(num, form.dataset.etapa, estado, comentario,
-        { empaquetados: empaquetados });
+    // Primero los adjuntos (si hay) y luego el estado
+    subirArchivos(num, form.dataset.etapa, archivos, function () {
+      google.script.run
+        .withSuccessHandler(function (lista) {
+          APP.data.solicitudes = lista;
+          agregarAdjuntosLocales(num);
+          APP.foco = num;
+          render();
+          toast(num + ': ' + estado, 'ok');
+        })
+        .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
+        .actualizarEtapa(num, form.dataset.etapa, estado, comentario, {});
+    }, btn);
   });
 </script>

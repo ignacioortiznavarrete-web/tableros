@@ -338,6 +338,14 @@
   .files-quitar { border: 0; background: none; color: var(--bad); cursor: pointer; font-size: 12px; padding: 0 4px; }
   .files-total { color: var(--muted); font-size: 12px; }
 
+  /* Empaquetados por código */
+  .emp-box { margin-top: 14px; padding: 12px; border-radius: 10px; background: var(--surface-2); border: 1px dashed var(--border); }
+  .emp-title { font-size: 12.5px; font-weight: 600; color: #334155; margin-bottom: 8px; }
+  .emp-rows { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+  .emp-row { display: grid; grid-template-columns: 140px 1fr 110px auto; gap: 8px; align-items: center; }
+  .emp-row .select, .emp-row .input { background: #fff; }
+  @media (max-width: 640px) { .emp-row { grid-template-columns: 1fr 1fr; } }
+
   .route {
     grid-column: 1 / -1; font-size: 12.5px; color: #334155; padding: 10px 12px;
     background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
