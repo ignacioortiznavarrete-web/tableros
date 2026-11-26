@@ -346,6 +346,31 @@
   .emp-row .select, .emp-row .input { background: #fff; }
   @media (max-width: 640px) { .emp-row { grid-template-columns: 1fr 1fr; } }
 
+  /* Tipo de solicitud (segmentado) */
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+  .seg-op { position: relative; cursor: pointer; }
+  .seg-op input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg-op span { display: block; padding: 7px 14px; border-radius: 9px; font-weight: 500; color: var(--muted); }
+  .seg-op input:checked + span { background: var(--primary); color: #fff; font-weight: 600; }
+  .seg-op input:focus-visible + span { box-shadow: 0 0 0 4px var(--primary-soft); }
+
+  /* Tareas del PMO */
+  details.tareas { margin-top: 14px; border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; background: var(--surface-2); }
+  details.tareas summary { cursor: pointer; font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+  .tareas-lista { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-direction: column; gap: 6px; }
+  .tarea { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+  .tarea.hecha { opacity: .6; }
+  .tarea.hecha .tarea-desc { text-decoration: line-through; }
+  .tarea-tipo { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--primary); background: var(--primary-soft); padding: 2px 8px; border-radius: 6px; }
+  .tarea-desc { flex: 1; min-width: 160px; font-size: 13px; }
+  .tarea-desc small { color: var(--muted); }
+  .tarea-fecha { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .tarea-fecha.vencida { color: var(--bad); }
+  .tarea-fecha.hoy { color: var(--warn); }
+  .tarea-nueva { display: grid; grid-template-columns: 130px 1fr 150px 200px auto; gap: 8px; margin-top: 10px; }
+  .tarea-nueva .input, .tarea-nueva .select { background: #fff; }
+  @media (max-width: 760px) { .tarea-nueva { grid-template-columns: 1fr 1fr; } }
+
   .route {
     grid-column: 1 / -1; font-size: 12.5px; color: #334155; padding: 10px 12px;
     background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;

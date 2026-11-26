@@ -56,12 +56,29 @@
     return a || { tipo: estado === 'Aprobado' ? 'aprobar' : estado === 'Rechazado' ? 'rechazar' : 'pendiente' };
   }
   function completado(id, estado) { return estado === 'Omitido' || accionDe(id, estado).tipo === 'aprobar'; }
+  /** T&D / Costos aprobaron y esperan el "Aprobado PMO". */
+  function esperaPmo(s, id) {
+    return pendienteEn(s, id) && accionDe(id, estadoDe(s, id).estado).tipo === 'listo';
+  }
+  /** Estados que el usuario puede elegir hoy en esa etapa. */
+  function estadosPermitidos(s, id) {
+    const st = estadoDe(s, id).estado;
+    return etapa(id).estados.filter(function (x) {
+      const a = accionDe(id, x);
+      if (a.rol) return esMio(a.rol) && (!a.requiereEstado || st === a.requiereEstado);
+      return esMio(id);
+    });
+  }
   /** Etapas que se muestran en la vista `id` (la vista PMO incluye su 2ª instancia). */
   function etapasDeVista(id) {
     return [id].concat(APP.data.etapas.filter(function (e) { return e.vista === id; }).map(function (e) { return e.id; }));
   }
   function pendienteEnVista(s, id) {
-    return etapasDeVista(id).filter(function (x) { return pendienteEn(s, x); })[0] || '';
+    const propia = etapasDeVista(id).filter(function (x) { return pendienteEn(s, x); })[0];
+    if (propia) return propia;
+    // La vista PMO también muestra lo que T&D / Costos dejaron esperando el "Aprobado PMO"
+    if (id === 'PMO') return APP.data.etapas.filter(function (e) { return esperaPmo(s, e.id); }).map(function (e) { return e.id; })[0] || '';
+    return '';
   }
 
   function etiquetaCondicion(c) {
@@ -77,6 +94,7 @@
     const e = String(estado || '').toLowerCase();
     if (e.indexOf('rechaz') >= 0 || e.indexOf('cancel') >= 0) return 'bad';
     if (e.indexOf('omitid') >= 0) return '';
+    if (e.indexOf('esperando') >= 0 || e.indexOf('devuelto') >= 0) return 'warn';
     if (e.indexOf('aprob') >= 0 || e.indexOf('finaliz') >= 0) return 'ok';
     if (e.indexOf('revisi') >= 0) return 'info';
     if (e) return 'warn';
@@ -288,7 +306,7 @@
       destino[p.id] = oculto ? '' : c.value.trim();
       if (oculto) return;
       if (p.requerida && !String(c.value).trim()) marcar(c, prefijo + p.texto.split('=')[0]);
-      else if (p.tipo === 'lista' && c.value.trim() && p.opciones.indexOf(c.value.trim()) < 0) {
+      else if (p.tipo === 'lista' && !c.hasAttribute('data-libre') && c.value.trim() && p.opciones.indexOf(c.value.trim()) < 0) {
         marcar(c, prefijo + p.texto.split('=')[0] + ' (elige un valor del catálogo)');
       }
     });
@@ -312,28 +330,44 @@
   }
 
   /** Formulario de solicitud. Si se pasa `sol`, es el formulario de edición del PMO. */
-  function formularioHtml(sol) {
+  /**
+   * Formulario de solicitud.
+   *  - sin `sol`: nueva solicitud en blanco.
+   *  - modo 'editar': edición del PMO (sol = solicitud guardada).
+   *  - modo 'nuevo':  nueva solicitud precargada (nuevo diseño / nuevo formato desde un código).
+   */
+  function formularioHtml(sol, modo) {
     const d = APP.data;
-    const ed = !!sol;
-    const sfx = ed ? '-e' : '';
-    function v(x) { return ed ? ' value="' + esc(x) + '"' : ''; }
+    const ed = modo === 'editar';
+    const pre = !!sol;
+    const sfx = ed ? '-e' : modo === 'nuevo' ? '-n' : '';
+    function v(x) { return pre ? ' value="' + esc(x || '') + '"' : ''; }
     const descripciones = unicos(d.catalogo.map(function (x) { return x.d; })).sort();
-    const codigos = ed && sol.codigos && sol.codigos.length ? sol.codigos : [null];
+    const codigos = pre && sol.codigos && sol.codigos.length ? sol.codigos : [null];
+    const tipoSol = pre && sol.tipoSolicitud ? sol.tipoSolicitud : d.tiposSolicitud[0];
 
     return '<form class="card-body" id="form-sol' + sfx + '"' + (ed ? ' data-num="' + esc(sol.numero) + '"' : '') +
+      (pre && sol.origen ? ' data-origen="' + esc(sol.origen) + '"' : '') +
       ' data-dl="dl-mat' + sfx + '" autocomplete="off" novalidate>' +
       '<datalist id="dl-mat' + sfx + '">' + descripciones.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
       '<div class="section-title">Datos generales</div>' +
+      (pre && sol.origen ? '<div class="notice" style="margin-bottom:12px">Nueva solicitud abierta desde <b>' + esc(sol.origen) + '</b>.</div>' : '') +
       '<div class="fields">' +
+        '<div class="field full"><label>Tipo de solicitud <span class="req">*</span></label>' +
+          '<div class="seg" data-tipo-sol>' + d.tiposSolicitud.map(function (t) {
+            return '<label class="seg-op"><input type="radio" name="tipoSolicitud" value="' + esc(t) + '"' + (t === tipoSol ? ' checked' : '') + '>' +
+              '<span>' + esc(t) + '</span></label>';
+          }).join('') + '</div>' +
+          '<span class="hint" data-tipo-hint></span></div>' +
         '<div class="field"><label>Nombre del proyecto <span class="req">*</span></label>' +
-          '<input class="input" name="proyecto" placeholder="Ej. Línea Melamina Norte"' + v(ed && sol.proyecto) + '></div>' +
+          '<input class="input" name="proyecto" placeholder="Ej. Línea Melamina Norte"' + v(pre && sol.proyecto) + '></div>' +
         '<div class="field"><label>Solicitante <span class="req">*</span></label>' +
-          '<input class="input" name="solicitante" value="' + esc(ed ? sol.solicitante : nombreDesdeCorreo(d.usuario)) + '"></div>' +
+          '<input class="input" name="solicitante" value="' + esc(pre ? sol.solicitante : nombreDesdeCorreo(d.usuario)) + '"></div>' +
         '<div class="field"><label>Destino del producto <span class="req">*</span></label>' +
           '<details class="multi" data-multi>' +
             '<summary class="select" data-multi-txt>Selecciona…</summary>' +
             '<div class="multi-panel">' + d.destinos.map(function (o) {
-              const marcado = ed && String(sol.destino).indexOf(o) >= 0;
+              const marcado = pre && String(sol.destino).indexOf(o) >= 0;
               return '<label class="chk"><input type="checkbox" name="destino" value="' + esc(o) + '"' + (marcado ? ' checked' : '') + '>' +
                 '<span class="chk-box" aria-hidden="true"></span><span><b>' + esc(o) + '</b>' +
                 (o === 'Exportación' ? '<small>Agrega Operaciones Portuarias</small>' : '') + '</span></label>';
@@ -341,7 +375,7 @@
           '</details>' +
           '<span class="hint">Marca una o ambas opciones.</span></div>' +
         '<div class="field"><label>¿Requiere embalaje especial? <span class="req">*</span></label>' +
-          '<select class="select" name="embalaje">' + opcionesSiNo(ed ? sol.embalaje : '') + '</select></div>' +
+          '<select class="select" name="embalaje">' + opcionesSiNo(pre ? sol.embalaje : '') + '</select></div>' +
         '<div class="route" data-ruta></div>' +
       '</div>' +
 
@@ -356,6 +390,8 @@
       '<div class="actions">' +
         (ed ? '<button type="button" class="btn btn-ghost" data-cancelar>Cancelar</button>' +
               '<button type="submit" class="btn btn-primary">Guardar cambios</button>'
+          : modo === 'nuevo' ? '<button type="button" class="btn btn-ghost" data-cancelar>Cancelar</button>' +
+              '<button type="submit" class="btn btn-primary">Crear nueva solicitud</button>'
             : '<button type="reset" class="btn btn-ghost">Limpiar</button>' +
               '<button type="submit" class="btn btn-primary">Ingresar solicitud</button>') +
       '</div>' +
@@ -369,6 +405,8 @@
         '<span class="codigo-num" data-codigo-num>Código ' + n + '</span>' +
         '<span class="codigo-res" data-codigo-res>' + esc(c ? c.material : 'Sin material') + '</span>' +
         '<span class="codigo-acc">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-nueva-sol="Nuevo diseño" title="Abrir una solicitud de nuevo diseño con este código">＋ Nuevo diseño</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-nueva-sol="Nuevo formato" title="Abrir una solicitud de nuevo formato con este código">＋ Nuevo formato</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-duplicar title="Duplicar este código">⧉ Duplicar</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-quitar title="Quitar este código">✕ Quitar</button>' +
         '</span>' +
@@ -573,7 +611,9 @@
     renumerarCodigos(form);
 
     form.addEventListener('click', function (ev) {
-      if (ev.target.closest('[data-agregar-codigo]')) { agregarCodigo(form); sincronizarEmpaquetados(form); return; }
+      if (ev.target.closest('[data-agregar-codigo]')) { agregarCodigo(form); sincronizarEmpaquetados(form); aplicarTipo(form); return; }
+      const ns = ev.target.closest('[data-nueva-sol]');
+      if (ns) { abrirNuevaSolicitud(form, ns.closest('[data-codigo]'), ns.dataset.nuevaSol); return; }
       const addEmp = ev.target.closest('[data-agregar-emp]');
       if (addEmp) {
         const usados = destinosMarcados(form);
@@ -615,6 +655,10 @@
     });
     onRuta();
     sincronizarEmpaquetados(form);
+    form.querySelectorAll('input[name=tipoSolicitud]').forEach(function (r) {
+      r.addEventListener('change', function () { aplicarTipo(form); });
+    });
+    aplicarTipo(form);
     form.addEventListener('reset', function () {
       setTimeout(function () {
         onRuta();
@@ -623,10 +667,55 @@
         initCodigo(caja.firstChild, null);
         renumerarCodigos(form);
         sincronizarEmpaquetados(form);
+        aplicarTipo(form);
         limpiarArchivos(form);
       }, 0);
     });
     form.addEventListener('submit', enviarSolicitud);
+  }
+
+  function tipoSolicitudDe(form) {
+    const r = form.querySelector('input[name=tipoSolicitud]:checked');
+    return r ? r.value : APP.data.tiposSolicitud[0];
+  }
+
+  /** Nuevo diseño / nuevo formato: esos campos se escriben libres (no se validan contra el catálogo). */
+  function aplicarTipo(form) {
+    const tipo = tipoSolicitudDe(form);
+    const libres = APP.data.libresPorTipo[tipo] || [];
+    form.querySelectorAll('[data-codigo] [name^="f_"]').forEach(function (c) {
+      const id = c.name.slice(2);
+      const libre = libres.indexOf(id) >= 0;
+      c.toggleAttribute('data-libre', libre);
+      if (c.tagName === 'INPUT' && c.hasAttribute('data-lista')) {
+        c.placeholder = libre ? (id === 'diseno' ? 'Nombre / código del nuevo diseño' : 'Nueva medida en mm') : 'Escribe para buscar…';
+      }
+    });
+    const hint = form.querySelector('[data-tipo-hint]');
+    if (hint) hint.textContent = tipo === 'Nuevo diseño' ? 'El Diseño se escribe libre (no está en el catálogo). Adjunta imágenes del diseño.' :
+      tipo === 'Nuevo formato' ? 'Espesor, Ancho y Largo son medidas nuevas en mm (no están en el catálogo).' : '';
+  }
+
+  /** Abre una solicitud nueva (nuevo diseño / nuevo formato) con el código precargado. */
+  function abrirNuevaSolicitud(form, card, tipo) {
+    const m = document.getElementById('modal');
+    if (!m.hidden && !confirm('Se cerrará la edición actual sin guardar. ¿Abrir la nueva solicitud?')) return;
+    const c = datosCodigo(card, 0, null);
+    const sol = {
+      tipoSolicitud: tipo, origen: form.dataset.num || '',
+      proyecto: form.elements.proyecto.value, solicitante: form.elements.solicitante.value,
+      destino: destinosMarcados(form).join(' y '), embalaje: form.elements.embalaje.value,
+      codigos: [{ material: c.material, tipo: c.tipo, subfamilia: c.subfamilia, valores: c.respuestas, empaquetados: c.empaquetados }]
+    };
+    m.innerHTML = '<div class="modal wide" role="dialog" aria-modal="true">' +
+      '<div class="modal-head"><div><div class="req-num">Nueva solicitud</div><h3>' + esc(tipo) + '</h3></div>' +
+        '<button class="btn btn-ghost btn-sm" data-cancelar aria-label="Cerrar">✕</button></div>' +
+      formularioHtml(sol, 'nuevo') + '</div>';
+    m.hidden = false;
+    m.onclick = function (ev) {
+      if (ev.target === m || ev.target.closest('[data-cancelar]')) m.hidden = true;
+    };
+    initFormulario(document.getElementById('form-sol-n'), sol);
   }
 
   function enviarSolicitud(ev) {
@@ -639,6 +728,8 @@
       solicitante: el.solicitante.value,
       destino: destinosMarcados(form),
       embalaje: el.embalaje.value,
+      tipoSolicitud: tipoSolicitudDe(form),
+      origen: form.dataset.origen || '',
       codigos: []
     };
 
@@ -704,8 +795,9 @@
           cargando(btn, false);
           APP.data.solicitudes = res.solicitudes;
           agregarAdjuntosLocales(res.numero);
-          form.reset();
-          render();
+          // Abierta desde el formulario principal: no se pierde lo que se estaba escribiendo
+          if (form.id === 'form-sol-n' && APP.vista === 'SOLICITUD') renderFlow();
+          else { form.reset(); render(); }
           modalExito(res);
         }, btn);
       })
@@ -812,7 +904,7 @@
   function etapaAdjuntoPara(s, vista) {
     const permitidas = APP.data.etapasAdjuntos;
     const real = pendienteEnVista(s, vista);
-    if (real && permitidas.indexOf(real) >= 0 && real !== 'PMO' && esMio(real)) return real;
+    if (real && permitidas.indexOf(real) >= 0 && real !== 'PMO' && esMio(real) && !esperaPmo(s, real)) return real;
     if (esMio('PMO')) return 'PMO';
     return permitidas.filter(function (id) { return id !== 'PMO' && esMio(id) && pendienteEn(s, id); })[0] || '';
   }
@@ -868,7 +960,7 @@
       '<div class="notice' + (reinicia ? ' warn' : '') + '">' +
         (reinicia ? '<b>Atención:</b> al guardar, la solicitud vuelve al <b>PMO (en análisis)</b> y se reinician las etapas siguientes.'
           : 'La solicitud está en PMO; los cambios no reinician el flujo.') +
-      '</div>' + formularioHtml(s) + '</div>';
+      '</div>' + formularioHtml(s, 'editar') + '</div>';
     m.hidden = false;
     m.onclick = function (ev) {
       if (ev.target === m || ev.target.closest('[data-cancelar]')) m.hidden = true;
@@ -1022,6 +1114,47 @@
       }).join('') + '</tbody></table></div>';
   }
 
+  /* ---------- Tareas del PMO ---------- */
+
+  function hoyIso() {
+    const d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  /** Procesos, tareas, consultas y validaciones con fecha (las ven todas las áreas; el PMO las agrega). */
+  function tareasHtml(s) {
+    const pmo = esMio('PMO');
+    if (!s.tareas.length && !pmo) return '';
+    const hoy = hoyIso();
+    const items = s.tareas.map(function (t) {
+      const hecha = t.estado === 'Hecha';
+      const venc = !hecha && t.fecha < hoy ? 'vencida' : !hecha && t.fecha === hoy ? 'hoy' : '';
+      const puedeCerrar = pmo || (t.responsable && t.responsable === APP.data.usuario);
+      return '<li class="tarea' + (hecha ? ' hecha' : '') + '">' +
+        '<span class="tarea-tipo">' + esc(t.tipo) + '</span>' +
+        '<span class="tarea-desc">' + esc(t.descripcion) +
+          (t.responsable ? ' <small>· ' + esc(t.responsable) + '</small>' : '') +
+          (hecha && t.cerradaPor ? ' <small>· hecha por ' + esc(t.cerradaPor) + '</small>' : '') + '</span>' +
+        '<span class="tarea-fecha ' + venc + '">' + (venc === 'vencida' ? '⚠ ' : '📅 ') + esc(t.fecha) + '</span>' +
+        (puedeCerrar ? '<button type="button" class="btn btn-ghost btn-sm" data-tarea="' + esc(t.id) + '" data-tarea-acc="' + (hecha ? 'pendiente' : 'hecha') + '">' +
+          (hecha ? '↺ Reabrir' : '✓ Hecha') + '</button>' : '') +
+        (pmo ? '<button type="button" class="btn btn-ghost btn-sm" data-tarea="' + esc(t.id) + '" data-tarea-acc="eliminar" aria-label="Eliminar">🗑</button>' : '') +
+      '</li>';
+    }).join('');
+    const pendientes = s.tareas.filter(function (t) { return t.estado !== 'Hecha'; }).length;
+    return '<details class="tareas"' + (pendientes ? ' open' : '') + '><summary>📅 Procesos, tareas, consultas y validaciones' +
+        (s.tareas.length ? ' <span class="tag' + (pendientes ? ' warn' : ' ok') + '">' + pendientes + ' pendiente(s)</span>' : '') + '</summary>' +
+      (items ? '<ul class="tareas-lista">' + items + '</ul>' : '<p class="hint">Aún no hay tareas.</p>') +
+      (pmo ? '<form class="tarea-nueva" data-tarea-form="' + esc(s.numero) + '">' +
+        '<select class="select" name="tipo">' + APP.data.tiposTarea.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') + '</select>' +
+        '<input class="input" name="descripcion" placeholder="Descripción (ej. validar muestra con cliente)">' +
+        '<input class="input" type="date" name="fecha" value="' + hoyIso() + '">' +
+        '<input class="input" type="email" name="responsable" placeholder="Responsable (correo, opcional)">' +
+        '<button type="submit" class="btn btn-primary btn-sm">＋ Agregar</button>' +
+      '</form>' : '') +
+    '</details>';
+  }
+
   /** Cada código tiene empaquetado y piezas para cada destino de la solicitud. */
   function empaquetadosCompletos(s) {
     return s.codigos.every(function (c) {
@@ -1061,7 +1194,8 @@
       '</div>';
 
     const real = APP.vista !== 'SOLICITUD' ? pendienteEnVista(s, vista) : '';
-    const puedeActuar = !!real && esMio(real);
+    const permitidos = real ? estadosPermitidos(s, real) : [];
+    const puedeActuar = permitidos.length > 0;
     let accion = '';
     if (puedeActuar) {
       const st = estadoDe(s, real);
@@ -1077,7 +1211,8 @@
           const p = a.saltarA ? APP.data.pasos.filter(function (x) { return x.id === a.saltarA; })[0] : sig;
           return p ? '→ ' + p.nombre : '→ Finaliza';
         }
-        return a.tipo === 'cancelar' ? '→ termina la solicitud' : a.tipo === 'rechazar' ? '(rechaza)' : '';
+        return a.tipo === 'cancelar' ? '→ termina la solicitud' : a.tipo === 'rechazar' ? '(rechaza)' :
+          a.tipo === 'listo' ? '→ espera Aprobado PMO' : est === 'Devuelto por PMO' ? '→ vuelve a ' + e.nombre : '';
       }
       const faltanEmp = s.codigos.filter(function (c) {
         return s.destino.split(' y ').some(function (d) {
@@ -1086,7 +1221,10 @@
       }).map(function (c) { return c.item; });
       const pideEmp = (e.acciones || []).some(function (a) { return a.estado === 'Solicitar creación códigos'; });
       accion = '<form class="act" data-num="' + esc(s.numero) + '" data-etapa="' + esc(real) + '">' +
-        (real === 'TYD' && !s.tydRespondida ? '<div class="notice warn" style="margin-bottom:10px">Para aprobar, primero responde la factibilidad técnica (botón <b>📝 Responder factibilidad</b>).</div>' : '') +
+        (real === 'TYD' && !s.tydRespondida && esMio('TYD') ? '<div class="notice warn" style="margin-bottom:10px">Para aprobar, primero responde la factibilidad técnica (botón <b>📝 Responder factibilidad</b>).</div>' : '') +
+        (esperaPmo(s, real) ? '<div class="notice' + (esMio('PMO') ? ' warn' : '') + '" style="margin-bottom:10px"><b>' + esc(e.nombre) + ' aprobó.</b> ' +
+          (esMio('PMO') ? 'Revisa ' + (real === 'TYD' ? 'la factibilidad' : 'los costos') + ' (en <b>Detalle</b> y adjuntos) y marca <b>Aprobado PMO</b> para avanzar, o <b>Devuelto por PMO</b> con un comentario.'
+            : 'Esperando el Aprobado PMO.') + '</div>' : '') +
         (pideEmp ? '<div class="notice' + (faltanEmp.length ? ' warn' : '') + '" style="margin-bottom:10px">' +
           '<b>2ª instancia del PMO:</b> revisa la factibilidad, los costos y los datos de cada código antes de solicitar la creación. ' +
           (faltanEmp.length ? 'Falta empaquetado / cantidad de piezas (' + esc(s.destino) + ') en el código ' + faltanEmp.join(', ') +
@@ -1094,13 +1232,14 @@
         '<div class="act-title">✎ ' + esc(e.nombre) + '</div>' +
         '<div class="fields">' +
           '<div class="field"><label>Estado</label><select class="select" name="estado">' +
-            e.estados.map(function (x) {
+            (permitidos.indexOf(st.estado || e.estados[0]) < 0 ? '<option value="">Actual: ' + esc(st.estado || e.estados[0]) + ' · elige…</option>' : '') +
+            permitidos.map(function (x) {
               const txt = x + (destinoDe(x) ? '  ' + destinoDe(x) : '');
               return '<option value="' + esc(x) + '"' + ((st.estado || e.estados[0]) === x ? ' selected' : '') + '>' + esc(txt) + '</option>';
             }).join('') + '</select></div>' +
           '<div class="field"><label>Comentario</label><textarea class="textarea" name="comentario" placeholder="Obligatorio si rechazas o cancelas">' +
             esc(st.comentario || '') + '</textarea></div>' +
-          (APP.data.etapasAdjuntos.indexOf(real) >= 0 && real !== 'PMO' ?
+          (APP.data.etapasAdjuntos.indexOf(real) >= 0 && real !== 'PMO' && esMio(real) && !esperaPmo(s, real) ?
             '<div class="field full"><label>Adjuntar archivos (' + esc(e.nombre) + ')</label>' + adjuntarHtml(real) + '</div>' : '') +
         '</div>' +
         '<div class="actions"><button type="submit" class="btn btn-primary">Guardar estado</button></div>' +
@@ -1128,6 +1267,8 @@
         '<div class="req-num">' + esc(s.numero) + '</div>' +
         '<div class="req-title">' + esc(s.proyecto) + '</div>' +
         '<div class="req-meta">' +
+          (s.tipoSolicitud && s.tipoSolicitud !== APP.data.tiposSolicitud[0] ? '<span class="tag warn">' + esc(s.tipoSolicitud) +
+            (s.origen ? ' · desde ' + esc(s.origen) : '') + '</span>' : '') +
           '<span>Códigos: <b>' + s.codigos.length + '</b></span>' +
           '<span>Material: <b>' + esc(s.codigos.map(function (c) { return c.material; }).join(', ')) + '</b></span>' +
           '<span>Solicitante: <b>' + esc(s.solicitante) + '</b></span>' +
@@ -1140,7 +1281,7 @@
         '</div></div>' +
         '<span class="pill ' + clasePill(s.estado) + '">' + esc(s.estado) + '</span>' +
       '</div>' +
-      codigosTablaHtml(s) + tl + accion + adjuntosHtml(s) + links +
+      codigosTablaHtml(s) + tl + accion + tareasHtml(s) + adjuntosHtml(s) + links +
       '<details class="more"><summary>Detalle, solicitud, factibilidad y comentarios</summary>' +
 
         (s.tydRespondida ? resumenHtml('Factibilidad T&D · ' + s.tydPor + ' · ' + s.tydFecha, APP.data.preguntas, s.factibilidad) :
@@ -1207,17 +1348,48 @@
     });
   });
 
+  // Tareas: agregar / marcar hecha / reabrir / eliminar
+  main.addEventListener('submit', function (ev) {
+    const f = ev.target.closest('[data-tarea-form]');
+    if (!f) return;
+    ev.preventDefault();
+    const num = f.dataset.tareaForm;
+    const t = { tipo: f.elements.tipo.value, descripcion: f.elements.descripcion.value, fecha: f.elements.fecha.value,
+                responsable: f.elements.responsable.value };
+    if (!t.descripcion.trim() || !t.fecha) { toast('Indica la descripción y la fecha.', 'bad'); return; }
+    const btn = f.querySelector('[type=submit]');
+    cargando(btn, true, 'Agregando…');
+    google.script.run
+      .withSuccessHandler(function (lista) { APP.data.solicitudes = lista; APP.foco = num; render(); toast(num + ': ' + t.tipo + ' agregada', 'ok'); })
+      .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
+      .agregarTarea(num, t);
+  });
+  main.addEventListener('click', function (ev) {
+    const b = ev.target.closest('[data-tarea]');
+    if (!b) return;
+    const acc = b.dataset.tareaAcc;
+    if (acc === 'eliminar' && !confirm('¿Eliminar esta tarea?')) return;
+    const num = b.closest('.req').id.replace('req-', '');
+    b.disabled = true;
+    google.script.run
+      .withSuccessHandler(function (lista) { APP.data.solicitudes = lista; APP.foco = num; render(); })
+      .withFailureHandler(function (err) { b.disabled = false; errorToast(err); })
+      .actualizarTarea(b.dataset.tarea, acc);
+  });
+
   main.addEventListener('submit', function (ev) {
     const form = ev.target.closest('form.act');
     if (!form) return;
     ev.preventDefault();
     const estado = form.elements.estado.value;
+    if (!estado) { toast('Elige un estado.', 'bad'); form.elements.estado.focus(); return; }
     const comentario = form.elements.comentario.value;
-    const tipo = accionDe(form.dataset.etapa, estado).tipo;
-    if ((tipo === 'rechazar' || tipo === 'cancelar') && !comentario.trim()) {
+    const acc = accionDe(form.dataset.etapa, estado);
+    const tipo = acc.tipo;
+    if ((tipo === 'rechazar' || tipo === 'cancelar' || acc.requiereComentario) && !comentario.trim()) {
       form.elements.comentario.classList.add('invalid');
       form.elements.comentario.focus();
-      toast('Debes dejar un comentario (motivo) al ' + (tipo === 'cancelar' ? 'cancelar.' : 'rechazar.'), 'bad');
+      toast('Debes dejar un comentario (motivo) para "' + estado + '".', 'bad');
       return;
     }
     const archivos = archivosDe(form);

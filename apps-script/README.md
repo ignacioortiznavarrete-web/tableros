@@ -11,6 +11,9 @@ PMO (análisis) → T&D → Costos → Operaciones Portuarias* → Producción �
     *Omitido*), **Cancelado** (termina la solicitud; exige motivo).
   - *Validación* (2ª instancia, antes de Codificación): **En análisis**, **Solicitar creación códigos**
     (→ Codificación; exige empaquetados completos), **Cancelado**.
+- **T&D y Costos requieren el "Aprobado PMO"**: cuando el área marca *Aprobado*, la solicitud queda
+  "esperando Aprobado PMO" y aparece en la vista PMO. El PMO revisa y marca **Aprobado PMO** (avanza) o
+  **Devuelto por PMO** (vuelve al área; exige comentario). Sólo el PMO puede elegir esos dos estados.
 - \* **Operaciones Portuarias** (hoja `Exportacion`) valida el PAK; sólo si el *Destino* incluye Exportación.
 - Ya no existen *Liberación PMO* ni *Planificación*: las solicitudes que estaban ahí pasan a PMO (validación)
   y a Producción, respectivamente.
@@ -73,6 +76,13 @@ Todo se registra en la planilla *Tableros*.
     por destino) y **cantidad de piezas**. Si el destino es Nacional y Exportación se indican ambos. Son
     opcionales al crear y obligatorios para *Solicitar creación códigos* (se completan con *Editar solicitud*,
     que en las dos instancias del PMO no reinicia el flujo).
+- **Tipo de solicitud**: *Nuevo código*, *Nuevo diseño* (el Diseño se escribe libre) o *Nuevo formato*
+  (Espesor, Ancho y Largo son medidas nuevas en mm). En cada código los botones **＋ Nuevo diseño** y
+  **＋ Nuevo formato** abren una **solicitud nueva aparte** con ese código precargado (queda registrada la
+  solicitud de origen).
+- **Procesos, tareas, consultas y validaciones**: el PMO las agrega en cada solicitud con fecha y un
+  responsable opcional (al que se le avisa por correo). Todas las áreas las ven; las vencidas se marcan en
+  rojo; el PMO o el responsable las marcan como hechas. Se guardan en la hoja `Tareas`.
 - **Archivos y fotos**: el PMO (al crear/editar o en cualquier momento), T&D (al responder la factibilidad
   o en su etapa) y Costos (en su etapa, desde el mismo panel donde cambia el estado) pueden adjuntar **uno o más archivos** (se pueden elegir varias
   veces y se acumulan; cada uno se puede quitar antes de guardar), de hasta 20 MB cada uno. Se guardan en
@@ -83,8 +93,9 @@ Todo se registra en la planilla *Tableros*.
 - **Factibilidad técnica (T&D)**: cuando el PMO aprueba, la solicitud pasa a T&D, que la selecciona y usa
   *📝 Responder factibilidad* para contestar la hoja *Planilla factibilidad téc. V1*
   (`PREGUNTAS_FACTIBILIDAD`, secciones Factibilidad técnica y Valor agregado). Puede actualizarla mientras
-  no apruebe, y **no puede aprobar T&D sin haberla respondido**. Las preguntas dependientes (pigmento,
-  aditivo, coproducto, cuáles embalajes) sólo aparecen si la pregunta madre es *SI*; si no, quedan *N/A*.
+  no apruebe, y **no puede aprobar T&D sin haberla respondido**. Sólo son obligatorias las preguntas de
+  **coproducto**; el resto es opcional. Las dependientes (pigmento, aditivo, coproducto) sólo aparecen si la
+  pregunta madre es *SI*; si no, quedan *N/A*.
 - **Archivo de factibilidad**: un Google Sheet `Factibilidad SOL-XXXX - <Proyecto>` en
   `Carpeta Factibilidad / <Solicitante> / <Proyecto>` con **dos pestañas**: *Solicitud PMO* y
   *Factibilidad T&D* (esta última dice "Pendiente de respuesta de T&D" hasta que T&D responda).
@@ -97,7 +108,7 @@ Todo se registra en la planilla *Tableros*.
 - **Hojas**: la solicitud se guarda en `Solicitudes PMO` (al final: *Exportación*, *Destino* y
   *Requiere embalaje especial*); cada etapa escribe su fila en `T&D`, `Costos`, `Liberacion PMO`,
   `Exportacion`, `Planificacion`, `Produccion`, `Codificacion` y `Operaciones` (se crean solas si faltan);
-  los códigos en `Codigos`, los adjuntos en `Adjuntos` y todos los movimientos en `Historial`.
+  los códigos en `Codigos`, las tareas en `Tareas`, los adjuntos en `Adjuntos` y todos los movimientos en `Historial`.
 - **Permisos por etapa** (`ETAPAS` en `Code.gs`):
 
   | Etapa | Responsable |
