@@ -11,10 +11,18 @@ PMO (análisis) → T&D → Costos → Operaciones Portuarias* → Producción �
     *Omitido*), **Cancelado** (termina la solicitud; exige motivo).
   - *Validación* (2ª instancia, antes de Codificación): **En análisis**, **Solicitar creación códigos**
     (→ Codificación; exige empaquetados completos), **Cancelado**.
-- **T&D y Costos requieren el "Aprobado PMO"**: cuando el área marca *Aprobado*, la solicitud queda
-  "esperando Aprobado PMO" y aparece en la vista PMO. El PMO revisa y marca **Aprobado PMO** (avanza) o
-  **Devuelto por PMO** (vuelve al área; exige comentario). Sólo el PMO puede elegir esos dos estados.
+- **T&D** marca *Aprobado* y pasa directo a Costos; desde ese momento la **factibilidad queda bloqueada**
+  (en la app y en el archivo de Drive, cuyas pestañas quedan protegidas: sólo el PMO y la app las editan).
+- **Costos** marca **Enviar a PMO**: la solicitud vuelve al PMO, que da **Aprobado PMO** (avanza) o
+  **Devuelto por PMO** (exige comentario). Tras enviar, Costos ya no puede cambiar su estado ni adjuntar.
 - \* **Operaciones Portuarias** (hoja `Exportacion`) valida el PAK; sólo si el *Destino* incluye Exportación.
+  Puede marcar **Propone otro PAK** (con comentario): se avisa al PMO, que corrige el empaquetado con
+  *Editar solicitud* sin reiniciar el flujo, y vuelve a revisión de Operaciones Portuarias.
+- **Codificación** ve la solicitud en **formato briefing**: un briefing por **tipo de material** (Tipo de material,
+  Familia, Subfamilia, Marca, Acabado, 1 o 2 caras, Sustrato, Espesor, Ancho, Largo, Diseño, Textura, Tipo de
+  producto, Destino, Empaquetado y piezas). Si el destino es Nacional y Exportación, el briefing sólo lleva lo de
+  exportación. Al pasar a Codificación se crea además el archivo `Briefing SOL-XXXX` (una pestaña por tipo de
+  material) en la carpeta del proyecto.
 - Ya no existen *Liberación PMO* ni *Planificación*: las solicitudes que estaban ahí pasan a PMO (validación)
   y a Producción, respectivamente.
 - Una solicitud cancelada se reabre editándola (vuelve a PMO · en análisis).
@@ -67,6 +75,8 @@ Todo se registra en la planilla *Tableros*.
   su material (Reglas) y *Familia, Sustrato, Espesor, Ancho, Largo, Diseño, Textura, Acabado, Tipo de Producto*
   y *Empaquetado* (`PREGUNTAS_PMO`). Los códigos se guardan en la hoja `Codigos` (una fila por código) y en
   el archivo de la carpeta como una matriz *Código 1, Código 2…* (igual que los "Formato" de la planilla).
+  - **Tipo de Producto** se asigna solo: *Desnudo* (GRUPO C) o según el acabado (ME = Melamínico,
+    PI = Pintado, CH = Enchapados, otro = Otro).
   - **Familia, Sustrato y Acabado salen de la hoja Reglas** según el material de cada código: Familia =
     columnas C–D, Acabado = columnas J–K (sólo los acabados de ese material), Sustrato según el tipo de
     material (Z1xx = PB, Z8xx = MDP, Z2xx = MDF).
@@ -80,6 +90,7 @@ Todo se registra en la planilla *Tableros*.
   (Espesor, Ancho y Largo son medidas nuevas en mm). En cada código los botones **＋ Nuevo diseño** y
   **＋ Nuevo formato** abren una **solicitud nueva aparte** con ese código precargado (queda registrada la
   solicitud de origen).
+- **🔎 Ver factibilidad**: en cada tarjeta, para todas las áreas (solicitud del PMO + respuesta de T&D).
 - **Procesos, tareas, consultas y validaciones**: el PMO las agrega en cada solicitud con fecha y un
   responsable opcional (al que se le avisa por correo). Todas las áreas las ven; las vencidas se marcan en
   rojo; el PMO o el responsable las marcan como hechas. Se guardan en la hoja `Tareas`.

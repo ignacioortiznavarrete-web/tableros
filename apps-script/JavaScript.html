@@ -63,10 +63,11 @@
   /** Estados que el usuario puede elegir hoy en esa etapa. */
   function estadosPermitidos(s, id) {
     const st = estadoDe(s, id).estado;
+    const enviado = accionDe(id, st).tipo === 'listo';   // el área ya envió al PMO: sólo el PMO decide
     return etapa(id).estados.filter(function (x) {
       const a = accionDe(id, x);
-      if (a.rol) return esMio(a.rol) && (!a.requiereEstado || st === a.requiereEstado);
-      return esMio(id);
+      if (a.rol) return esMio(a.rol) && (!(a.requiereEstado || []).length || a.requiereEstado.indexOf(st) >= 0);
+      return esMio(id) && !enviado;
     });
   }
   /** Etapas que se muestran en la vista `id` (la vista PMO incluye su 2ª instancia). */
@@ -528,16 +529,25 @@
         acabados.map(function (a) { return '<option' + (a === previo ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('');
       selAc.disabled = !acabados.length;
       if (acabados.length === 1) selAc.value = acabados[0];
+      filaActual = fila;
+      onAcabado();
       // Desnudos (GRUPO C en Reglas): sin Diseño ni Textura
       const desnudo = !!fila && fila.g === 'C';
       card.querySelectorAll('[data-solo-recubiertos]').forEach(function (f) { f.hidden = desnudo; });
       const aviso = card.querySelector('[data-desnudo]');
       if (aviso) aviso.hidden = !desnudo;
     }
+    let filaActual = null;
+    /** Tipo de producto según Reglas: desnudo (GRUPO C) o por el acabado elegido. */
+    function onAcabado() {
+      const tp = campo('tipoProductoPmo');
+      if (tp) tp.value = filaActual ? tipoProductoDe(filaActual, campo('acabado').value) : '';
+    }
     inMat.addEventListener('change', onMaterial);
     inMat.addEventListener('input', function () { if (filasMaterial().length || !inMat.value) onMaterial(); });
     selTipo.addEventListener('change', onTipo);
     selSub.addEventListener('change', onSub);
+    campo('acabado').addEventListener('change', onAcabado);
     activarDependencias(card);
 
     if (c && c.material) {   // precargar un código guardado o duplicado
@@ -921,6 +931,12 @@
       }).join('') + '</div></div>';
   }
 
+  function tipoProductoDe(fila, acabado) {
+    if (fila.g === 'C') return 'Desnudo';
+    const cod = String(acabado || '').split(' - ')[0].toUpperCase();
+    return /^ME/.test(cod) ? 'Melamínico' : /^PI/.test(cod) ? 'Pintado' : /^CH/.test(cod) ? 'Enchapados' : acabado ? 'Otro' : '';
+  }
+
   function sustratoDe(t) {
     t = String(t || '').toUpperCase();
     return /^Z1/.test(t) ? 'PB' : /^Z8/.test(t) ? 'MDP' : /^Z2/.test(t) ? 'MDF' : 'OTRO SUSTRATO';
@@ -1114,6 +1130,79 @@
       }).join('') + '</tbody></table></div>';
   }
 
+  /* ---------- Briefing (Codificación) ---------- */
+
+  const CAMPOS_BRIEFING = ['Tipo de material', 'Familia', 'Subfamilia', 'Marca', 'Acabado', '1 o 2 caras', 'Sustrato',
+    'Espesor (mm)', 'Ancho (mm)', 'Largo (mm)', 'Diseño', 'Textura', 'Tipo de producto', 'Destino', 'Empaquetado', 'Cantidad de piezas'];
+
+  /** Igual que el archivo Briefing: un bloque por tipo de material; con Nacional y Exportación, sólo el empaquetado de expo. */
+  function datosBriefing(s) {
+    const soloExpo = String(s.destino).indexOf('Exportación') >= 0;
+    const grupos = [];
+    s.codigos.forEach(function (c) {
+      const mat = APP.data.catalogo.filter(function (x) { return norm(x.d) === norm(c.material) && x.t === c.tipo && x.s === c.subfamilia; })[0] || {};
+      const v = c.valores || {};
+      const emps = c.empaquetados.filter(function (e) { return !soloExpo || e.destino === 'Exportación'; });
+      const codAc = String(v.acabado || '').split(' - ')[0];
+      const campos = {
+        'Tipo de material': c.tipo, 'Familia': v.familia || mat.fam || '', 'Subfamilia': c.subfamilia + (mat.sn ? ' - ' + mat.sn : ''),
+        'Marca': (mat.marcas || {})[v.acabado] || '', 'Acabado': v.acabado || '',
+        '1 o 2 caras': /1$/.test(codAc) ? '1C - Una Cara' : /2$/.test(codAc) ? '2C - Dos Caras' : '',
+        'Sustrato': v.sustrato || '', 'Espesor (mm)': v.espesor || '', 'Ancho (mm)': v.ancho || '', 'Largo (mm)': v.largo || '',
+        'Diseño': v.diseno || '', 'Textura': v.textura || '', 'Tipo de producto': v.tipoProductoPmo || '',
+        'Destino': soloExpo ? 'Exportación' : s.destino,
+        'Empaquetado': emps.map(function (e) { return e.empaquetado; }).join('\n'),
+        'Cantidad de piezas': emps.map(function (e) { return e.piezas; }).join('\n')
+      };
+      let g = grupos.filter(function (x) { return x.tipo === c.tipo; })[0];
+      if (!g) { g = { tipo: c.tipo, codigos: [] }; grupos.push(g); }
+      g.codigos.push({ item: c.item, material: c.material, campos: campos });
+    });
+    return grupos;
+  }
+
+  function briefingHtml(s) {
+    return '<div class="briefing">' + datosBriefing(s).map(function (g) {
+      return '<div class="briefing-tipo"><div class="briefing-titulo">📋 Briefing · Tipo de material <b>' + esc(g.tipo) + '</b>' +
+          ' <span class="hint">(' + g.codigos.length + ' código' + (g.codigos.length > 1 ? 's' : '') + ')</span></div>' +
+        '<div class="tabla-wrap"><table class="tabla-codigos briefing-tabla"><thead><tr><th>Dato</th>' +
+          g.codigos.map(function (c) { return '<th>Código ' + c.item + ' · ' + esc(c.material) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+          CAMPOS_BRIEFING.map(function (k) {
+            return '<tr><th>' + esc(k) + '</th>' + g.codigos.map(function (c) {
+              return '<td>' + (esc(c.campos[k]) || '—').replace(/\n/g, '<br>') + '</td>';
+            }).join('') + '</tr>';
+          }).join('') +
+        '</tbody></table></div></div>';
+    }).join('') + '</div>';
+  }
+
+  /** Vista de sólo lectura de la factibilidad (PMO + T&D), para todas las áreas. */
+  function abrirVerFactibilidad(num) {
+    const s = APP.data.solicitudes.filter(function (x) { return x.numero === num; })[0];
+    if (!s) return;
+    const m = document.getElementById('modal');
+    m.innerHTML = '<div class="modal wide" role="dialog" aria-modal="true">' +
+      '<div class="modal-head"><div><div class="req-num">' + esc(s.numero) + ' · ' + esc(s.proyecto) + '</div><h3>Factibilidad</h3></div>' +
+        '<button class="btn btn-ghost btn-sm" data-cancelar aria-label="Cerrar">✕</button></div>' +
+      '<div class="card-body">' +
+        '<div class="kvs"><div class="kv"><span>Tipo de solicitud</span><b>' + esc(s.tipoSolicitud) + '</b></div>' +
+          '<div class="kv"><span>Destino</span><b>' + esc(s.destino) + '</b></div>' +
+          '<div class="kv"><span>¿Requiere embalaje especial?</span><b>' + esc(s.embalaje || '—') + '</b></div>' +
+          '<div class="kv"><span>Solicitante</span><b>' + esc(s.solicitante) + '</b></div></div>' +
+        '<div class="section-title">Códigos solicitados (PMO)</div>' + codigosTablaHtml(s) +
+        (s.tydRespondida ?
+          '<div class="notice" style="margin-top:16px">Respondida por ' + esc(s.tydPor) + ' · ' + esc(s.tydFecha) +
+            (completado('TYD', estadoDe(s, 'TYD').estado) ? ' · <b>Aprobada por T&D (sólo lectura)</b>' : '') + '</div>' +
+          resumenHtml('Factibilidad técnica y valor agregado (T&D)', APP.data.preguntas, s.factibilidad)
+          : '<div class="notice warn" style="margin-top:16px">T&D aún no responde la factibilidad.</div>') +
+        (s.factibilidadUrl ? '<div class="actions"><a class="btn btn-ghost" target="_blank" href="' + esc(s.factibilidadUrl) + '">📄 Abrir archivo en Drive</a></div>' : '') +
+      '</div></div>';
+    m.hidden = false;
+    m.onclick = function (ev) {
+      if (ev.target === m || ev.target.closest('[data-cancelar]')) m.hidden = true;
+    };
+  }
+
   /* ---------- Tareas del PMO ---------- */
 
   function hoyIso() {
@@ -1187,6 +1276,8 @@
       (s.carpetaUrl ? '<a class="btn btn-ghost btn-sm" target="_blank" href="' + esc(s.carpetaUrl) + '">📁 Carpeta</a>' : '') +
       (s.griffing ? '<a class="btn btn-ghost btn-sm" target="_blank" href="' + esc(s.griffing) + '">Griffing</a>' : '') +
       (esMio('PMO') ? '<button class="btn btn-ghost btn-sm" data-editar="' + esc(s.numero) + '">✎ Editar solicitud</button>' : '') +
+      '<button class="btn btn-ghost btn-sm" data-ver-factibilidad="' + esc(s.numero) + '">🔎 Ver factibilidad</button>' +
+      (s.briefingUrl ? '<a class="btn btn-ghost btn-sm" target="_blank" href="' + esc(s.briefingUrl) + '">📋 Briefing (Drive)</a>' : '') +
       (esMio('TYD') && pendienteEn(s, 'TYD') ? '<button class="btn btn-primary btn-sm" data-factibilidad="' + esc(s.numero) + '">' +
         (s.tydRespondida ? '📝 Actualizar factibilidad' : '📝 Responder factibilidad') + '</button>' : '') +
       (etapaAdjuntoPara(s, vista) ? '<label class="btn btn-ghost btn-sm">📎 Adjuntar' +
@@ -1212,7 +1303,7 @@
           return p ? '→ ' + p.nombre : '→ Finaliza';
         }
         return a.tipo === 'cancelar' ? '→ termina la solicitud' : a.tipo === 'rechazar' ? '(rechaza)' :
-          a.tipo === 'listo' ? '→ espera Aprobado PMO' : est === 'Devuelto por PMO' ? '→ vuelve a ' + e.nombre : '';
+          a.tipo === 'listo' ? '→ vuelve al PMO (Aprobado PMO)' : est === 'Devuelto por PMO' ? '→ vuelve a ' + e.nombre : '';
       }
       const faltanEmp = s.codigos.filter(function (c) {
         return s.destino.split(' y ').some(function (d) {
@@ -1222,9 +1313,11 @@
       const pideEmp = (e.acciones || []).some(function (a) { return a.estado === 'Solicitar creación códigos'; });
       accion = '<form class="act" data-num="' + esc(s.numero) + '" data-etapa="' + esc(real) + '">' +
         (real === 'TYD' && !s.tydRespondida && esMio('TYD') ? '<div class="notice warn" style="margin-bottom:10px">Para aprobar, primero responde la factibilidad técnica (botón <b>📝 Responder factibilidad</b>).</div>' : '') +
-        (esperaPmo(s, real) ? '<div class="notice' + (esMio('PMO') ? ' warn' : '') + '" style="margin-bottom:10px"><b>' + esc(e.nombre) + ' aprobó.</b> ' +
-          (esMio('PMO') ? 'Revisa ' + (real === 'TYD' ? 'la factibilidad' : 'los costos') + ' (en <b>Detalle</b> y adjuntos) y marca <b>Aprobado PMO</b> para avanzar, o <b>Devuelto por PMO</b> con un comentario.'
-            : 'Esperando el Aprobado PMO.') + '</div>' : '') +
+        (esperaPmo(s, real) ? '<div class="notice' + (esMio('PMO') ? ' warn' : '') + '" style="margin-bottom:10px"><b>' + esc(e.nombre) + ' envió al PMO.</b> ' +
+          (esMio('PMO') ? 'Revisa la información (🔎 Ver factibilidad, <b>Detalle</b> y adjuntos) y marca <b>Aprobado PMO</b> para avanzar, o <b>Devuelto por PMO</b> con un comentario.'
+            : 'Esperando el Aprobado PMO; la información enviada ya no se puede modificar.') + '</div>' : '') +
+        (real === 'OP_PORTUARIAS' ? '<div class="notice" style="margin-bottom:10px">Valida el PAK de cada código. Si no corresponde, marca <b>Propone otro PAK</b> ' +
+          'e indica en el comentario el empaquetado propuesto: el PMO lo corrige y vuelve a tu revisión.</div>' : '') +
         (pideEmp ? '<div class="notice' + (faltanEmp.length ? ' warn' : '') + '" style="margin-bottom:10px">' +
           '<b>2ª instancia del PMO:</b> revisa la factibilidad, los costos y los datos de cada código antes de solicitar la creación. ' +
           (faltanEmp.length ? 'Falta empaquetado / cantidad de piezas (' + esc(s.destino) + ') en el código ' + faltanEmp.join(', ') +
@@ -1281,8 +1374,10 @@
         '</div></div>' +
         '<span class="pill ' + clasePill(s.estado) + '">' + esc(s.estado) + '</span>' +
       '</div>' +
-      codigosTablaHtml(s) + tl + accion + tareasHtml(s) + adjuntosHtml(s) + links +
+      // En Codificación (y después) se muestra el formato briefing en lugar de la tabla de códigos
+      (vista === 'CODIFICACION' ? briefingHtml(s) : codigosTablaHtml(s)) + tl + accion + tareasHtml(s) + adjuntosHtml(s) + links +
       '<details class="more"><summary>Detalle, solicitud, factibilidad y comentarios</summary>' +
+        (vista !== 'CODIFICACION' && ['CODIFICACION', 'OPERACIONES', 'FINALIZADA'].indexOf(s.etapaActual) >= 0 ? briefingHtml(s) : '') +
 
         (s.tydRespondida ? resumenHtml('Factibilidad T&D · ' + s.tydPor + ' · ' + s.tydFecha, APP.data.preguntas, s.factibilidad) :
           '<p class="hint">Factibilidad T&D: pendiente.</p>') +
@@ -1301,6 +1396,8 @@
     if (ev.target.closest('[data-refrescar]')) { refrescar(); return; }
     const ed = ev.target.closest('[data-editar]');
     if (ed) { abrirEdicion(ed.dataset.editar); return; }
+    const vf = ev.target.closest('[data-ver-factibilidad]');
+    if (vf) { abrirVerFactibilidad(vf.dataset.verFactibilidad); return; }
     const fa = ev.target.closest('[data-factibilidad]');
     if (fa) { abrirFactibilidad(fa.dataset.factibilidad); return; }
     const ir = ev.target.closest('[data-ir]');
