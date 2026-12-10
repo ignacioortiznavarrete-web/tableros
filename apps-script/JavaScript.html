@@ -1000,11 +1000,21 @@
           '<div class="kv"><span>¿Requiere embalaje especial?</span><b>' + esc(s.embalaje || '—') + '</b></div></div>' +
           codigosTablaHtml(s) +
         '</details>' +
-        (s.tydRespondida ? '<div class="notice" style="margin-top:14px">Respondida por ' + esc(s.tydPor) + ' · ' + esc(s.tydFecha) +
-          '. Puedes actualizar las respuestas mientras T&D no apruebe.</div>' : '') +
+        (Object.keys(s.factCodigos).length ? '<div class="notice" style="margin-top:14px">Registrada por ' + esc(s.tydPor) + ' · ' + esc(s.tydFecha) +
+          '. Puedes actualizarla mientras T&D no la apruebe.</div>' : '') +
+        '<div class="notice" style="margin-top:14px">La factibilidad se registra <b>por cada código</b>. Al terminar, marca <b>Aprobado</b>: ' +
+          'la factibilidad queda bloqueada y vuelve al PMO para el <b>Aprobado PMO</b>.</div>' +
       '</div>' +
       '<form class="card-body" id="form-tyd" data-num="' + esc(s.numero) + '" autocomplete="off" novalidate>' +
-        preguntasHtml(APP.data.preguntas, s.factibilidad) +
+        s.codigos.map(function (c, i) {
+          return '<div class="codigo fact-codigo" data-codigo data-fact-item="' + c.item + '">' +
+            '<div class="codigo-head"><span class="codigo-num">Código ' + c.item + '</span>' +
+              '<span class="codigo-res">' + esc(c.material + ' · ' + c.tipo + ' · ' + c.subfamilia) + '</span>' +
+              (i > 0 ? '<span class="codigo-acc"><button type="button" class="btn btn-ghost btn-sm" data-copiar-fact>⧉ Copiar del código ' +
+                s.codigos[0].item + '</button></span>' : '') + '</div>' +
+            preguntasHtml(APP.data.preguntas, s.factCodigos[c.item] || {}) +
+          '</div>';
+        }).join('') +
         '<div class="section-title">Archivos y fotos de T&D</div>' + adjuntarHtml('TYD') +
         '<div class="actions"><button type="button" class="btn btn-ghost" data-cancelar>Cancelar</button>' +
         '<button type="submit" class="btn btn-primary">Guardar factibilidad</button></div>' +
@@ -1014,13 +1024,30 @@
       if (ev.target === m || ev.target.closest('[data-cancelar]')) m.hidden = true;
     };
     const form = document.getElementById('form-tyd');
-    activarDependencias(form);
+    form.querySelectorAll('[data-fact-item]').forEach(activarDependencias);
+    // Copiar las respuestas del primer código a otro
+    form.addEventListener('click', function (ev) {
+      const b = ev.target.closest('[data-copiar-fact]');
+      if (!b) return;
+      const origen = form.querySelector('[data-fact-item]');
+      const destino = b.closest('[data-fact-item]');
+      origen.querySelectorAll('[name^="f_"]').forEach(function (c) {
+        const d = destino.querySelector('[name="' + c.name + '"]');
+        if (d) { d.value = c.value; d.dispatchEvent(new Event('change', { bubbles: true })); }
+      });
+      toast('Respuestas copiadas; revisa las diferencias del código.', 'ok');
+    });
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
       const faltan = [];
       form.querySelectorAll('.invalid').forEach(function (x) { x.classList.remove('invalid'); });
-      const respuestas = {};
-      recolectar(form, APP.data.preguntas, respuestas, function (c, t) { c.classList.add('invalid'); faltan.push(t); });
+      const respuestas = { codigos: {} };
+      form.querySelectorAll('[data-fact-item]').forEach(function (caja) {
+        const item = caja.dataset.factItem;
+        respuestas.codigos[item] = {};
+        recolectar(caja, APP.data.preguntas, respuestas.codigos[item],
+          function (c, t) { c.classList.add('invalid'); faltan.push(t); }, 'Código ' + item + ': ');
+      });
       const archivos = archivosDe(form);
       if (faltan.length) {
         toast('Faltan respuestas: ' + faltan.join(', '), 'bad');
@@ -1176,6 +1203,25 @@
     }).join('') + '</div>';
   }
 
+  /** Factibilidad de T&D por código: filas = preguntas, columnas = códigos. */
+  function factibilidadTablaHtml(s) {
+    const codigos = s.codigos.filter(function (c) { return s.factCodigos[c.item]; });
+    if (!codigos.length) return '<p class="hint">T&D aún no registra la factibilidad.</p>';
+    let seccion = null;
+    return '<div class="tabla-wrap"><table class="tabla-codigos briefing-tabla"><thead><tr><th>Pregunta</th>' +
+      codigos.map(function (c) { return '<th>Código ' + c.item + ' · ' + esc(c.material) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      APP.data.preguntas.map(function (p) {
+        const vals = codigos.map(function (c) { return s.factCodigos[c.item][p.id] || ''; });
+        if (vals.every(function (v) { return !v || v === 'N/A'; })) return '';
+        let fila = '';
+        if (p.seccion !== seccion) {
+          seccion = p.seccion;
+          fila = '<tr class="fact-seccion"><th colspan="' + (codigos.length + 1) + '">' + esc(seccion) + '</th></tr>';
+        }
+        return fila + '<tr><th>' + esc(p.texto) + '</th>' + vals.map(function (v) { return '<td>' + (esc(v) || '—') + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
   /** Vista de sólo lectura de la factibilidad (PMO + T&D), para todas las áreas. */
   function abrirVerFactibilidad(num) {
     const s = APP.data.solicitudes.filter(function (x) { return x.numero === num; })[0];
@@ -1193,7 +1239,7 @@
         (s.tydRespondida ?
           '<div class="notice" style="margin-top:16px">Respondida por ' + esc(s.tydPor) + ' · ' + esc(s.tydFecha) +
             (completado('TYD', estadoDe(s, 'TYD').estado) ? ' · <b>Aprobada por T&D (sólo lectura)</b>' : '') + '</div>' +
-          resumenHtml('Factibilidad técnica y valor agregado (T&D)', APP.data.preguntas, s.factibilidad)
+          '<div class="section-title">Factibilidad técnica y valor agregado (T&D) · por código</div>' + factibilidadTablaHtml(s)
           : '<div class="notice warn" style="margin-top:16px">T&D aún no responde la factibilidad.</div>') +
         (s.factibilidadUrl ? '<div class="actions"><a class="btn btn-ghost" target="_blank" href="' + esc(s.factibilidadUrl) + '">📄 Abrir archivo en Drive</a></div>' : '') +
       '</div></div>';
@@ -1278,7 +1324,7 @@
       (esMio('PMO') ? '<button class="btn btn-ghost btn-sm" data-editar="' + esc(s.numero) + '">✎ Editar solicitud</button>' : '') +
       '<button class="btn btn-ghost btn-sm" data-ver-factibilidad="' + esc(s.numero) + '">🔎 Ver factibilidad</button>' +
       (s.briefingUrl ? '<a class="btn btn-ghost btn-sm" target="_blank" href="' + esc(s.briefingUrl) + '">📋 Briefing (Drive)</a>' : '') +
-      (esMio('TYD') && pendienteEn(s, 'TYD') ? '<button class="btn btn-primary btn-sm" data-factibilidad="' + esc(s.numero) + '">' +
+      (esMio('TYD') && pendienteEn(s, 'TYD') && !esperaPmo(s, 'TYD') ? '<button class="btn btn-primary btn-sm" data-factibilidad="' + esc(s.numero) + '">' +
         (s.tydRespondida ? '📝 Actualizar factibilidad' : '📝 Responder factibilidad') + '</button>' : '') +
       (etapaAdjuntoPara(s, vista) ? '<label class="btn btn-ghost btn-sm">📎 Adjuntar' +
         '<input type="file" multiple hidden data-subir="' + esc(s.numero) + '" data-subir-etapa="' + esc(etapaAdjuntoPara(s, vista)) + '"></label>' : '') +
@@ -1312,7 +1358,7 @@
       }).map(function (c) { return c.item; });
       const pideEmp = (e.acciones || []).some(function (a) { return a.estado === 'Solicitar creación códigos'; });
       accion = '<form class="act" data-num="' + esc(s.numero) + '" data-etapa="' + esc(real) + '">' +
-        (real === 'TYD' && !s.tydRespondida && esMio('TYD') ? '<div class="notice warn" style="margin-bottom:10px">Para aprobar, primero responde la factibilidad técnica (botón <b>📝 Responder factibilidad</b>).</div>' : '') +
+        (real === 'TYD' && !s.tydRespondida && esMio('TYD') ? '<div class="notice warn" style="margin-bottom:10px">Para aprobar, primero registra la factibilidad de <b>cada código</b> (botón <b>📝 Responder factibilidad</b>).</div>' : '') +
         (esperaPmo(s, real) ? '<div class="notice' + (esMio('PMO') ? ' warn' : '') + '" style="margin-bottom:10px"><b>' + esc(e.nombre) + ' envió al PMO.</b> ' +
           (esMio('PMO') ? 'Revisa la información (🔎 Ver factibilidad, <b>Detalle</b> y adjuntos) y marca <b>Aprobado PMO</b> para avanzar, o <b>Devuelto por PMO</b> con un comentario.'
             : 'Esperando el Aprobado PMO; la información enviada ya no se puede modificar.') + '</div>' : '') +
@@ -1379,7 +1425,8 @@
       '<details class="more"><summary>Detalle, solicitud, factibilidad y comentarios</summary>' +
         (vista !== 'CODIFICACION' && ['CODIFICACION', 'OPERACIONES', 'FINALIZADA'].indexOf(s.etapaActual) >= 0 ? briefingHtml(s) : '') +
 
-        (s.tydRespondida ? resumenHtml('Factibilidad T&D · ' + s.tydPor + ' · ' + s.tydFecha, APP.data.preguntas, s.factibilidad) :
+        (Object.keys(s.factCodigos).length ? '<div class="section-title">Factibilidad T&D · ' + esc(s.tydPor) + ' · ' + esc(s.tydFecha) + '</div>' +
+          factibilidadTablaHtml(s) :
           '<p class="hint">Factibilidad T&D: pendiente.</p>') +
         (notas ? '<div class="stage-notes">' + notas + '</div>' : '') + historial +
       '</details>' +

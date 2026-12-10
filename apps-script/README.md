@@ -11,8 +11,10 @@ PMO (análisis) → T&D → Costos → Operaciones Portuarias* → Producción �
     *Omitido*), **Cancelado** (termina la solicitud; exige motivo).
   - *Validación* (2ª instancia, antes de Codificación): **En análisis**, **Solicitar creación códigos**
     (→ Codificación; exige empaquetados completos), **Cancelado**.
-- **T&D** marca *Aprobado* y pasa directo a Costos; desde ese momento la **factibilidad queda bloqueada**
-  (en la app y en el archivo de Drive, cuyas pestañas quedan protegidas: sólo el PMO y la app las editan).
+- **T&D** registra la factibilidad **de cada código** y marca *Aprobado*: la factibilidad queda **bloqueada**
+  (en la app y en el archivo de Drive, cuyas pestañas quedan protegidas: sólo el PMO y la app las editan) y
+  la solicitud **vuelve al PMO**, que da **Aprobado PMO** (pasa a Costos) o **Devuelto por PMO** (con
+  comentario; la factibilidad se desbloquea para corregirla). T&D no puede aprobar sin registrar todos los códigos.
 - **Costos** marca **Enviar a PMO**: la solicitud vuelve al PMO, que da **Aprobado PMO** (avanza) o
   **Devuelto por PMO** (exige comentario). Tras enviar, Costos ya no puede cambiar su estado ni adjuntar.
 - \* **Operaciones Portuarias** (hoja `Exportacion`) valida el PAK; sólo si el *Destino* incluye Exportación.
@@ -86,7 +88,8 @@ Todo se registra en la planilla *Tableros*.
     por destino) y **cantidad de piezas**. Si el destino es Nacional y Exportación se indican ambos. Son
     opcionales al crear y obligatorios para *Solicitar creación códigos* (se completan con *Editar solicitud*,
     que en las dos instancias del PMO no reinicia el flujo).
-- **Tipo de solicitud**: *Nuevo código*, *Nuevo diseño* (el Diseño se escribe libre) o *Nuevo formato*
+- **Tipo de solicitud** (*pendiente*: la información de *Nuevo diseño* y *Nuevo formato* la define Giovanna):
+  *Nuevo código*, *Nuevo diseño* (el Diseño se escribe libre) o *Nuevo formato*
   (Espesor, Ancho y Largo son medidas nuevas en mm). En cada código los botones **＋ Nuevo diseño** y
   **＋ Nuevo formato** abren una **solicitud nueva aparte** con ese código precargado (queda registrada la
   solicitud de origen).
@@ -101,7 +104,7 @@ Todo se registra en la planilla *Tableros*.
   solicitud en todas las áreas (las fotos con miniatura).
 - **Destino del producto**: combo con checkboxes *Nacional* y *Exportación* (una o ambas). Si incluye
   Exportación se agrega Operaciones Portuarias. Se guarda en la columna *Destino* de `Solicitudes PMO`.
-- **Factibilidad técnica (T&D)**: cuando el PMO aprueba, la solicitud pasa a T&D, que la selecciona y usa
+- **Factibilidad técnica (T&D)** — **por código**: cuando el PMO la envía a Factibilidad, T&D la selecciona y usa
   *📝 Responder factibilidad* para contestar la hoja *Planilla factibilidad téc. V1*
   (`PREGUNTAS_FACTIBILIDAD`, secciones Factibilidad técnica y Valor agregado). Puede actualizarla mientras
   no apruebe, y **no puede aprobar T&D sin haberla respondido**. Sólo son obligatorias las preguntas de
@@ -112,7 +115,7 @@ Todo se registra en la planilla *Tableros*.
   *Factibilidad T&D* (esta última dice "Pendiente de respuesta de T&D" hasta que T&D responda).
   Se reescribe cada vez que el PMO edita o T&D responde.
 - **Hojas de respuestas en la planilla** (una fila por solicitud, una columna por pregunta):
-  `Respuestas PMO` (preguntas del PMO) y `Factibilidad` (respuestas de T&D, con
+  `Respuestas PMO` (preguntas del PMO) y `Factibilidad` (respuestas de T&D, **una fila por código**, con
   *Respondida por (T&D)* y *Fecha respuesta (T&D)*).
   - *Pendiente*: los campos en amarillo de la hoja de factibilidad (Tipo de material, Familia, Subfamilia,
     Emisión, Terminación, 1 o 2 caras, Diseño, Espesor, Ancho, Largo) se buscarán en catálogos más adelante.

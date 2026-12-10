@@ -53,9 +53,12 @@ const ACCIONES_COSTOS = {
   'Devuelto por PMO': { tipo: 'pendiente', rol: 'PMO', requiereEstado: ['Enviar a PMO', 'Aprobado'], requiereComentario: true }
 };
 
-/** T&D: su "Aprobado" avanza directo a Costos y bloquea la factibilidad. */
+/** T&D: registra la factibilidad, marca "Aprobado" (se bloquea) y vuelve al PMO, que da el "Aprobado PMO". */
+const ESTADOS_TYD = ['Pendiente', 'En revisión', 'Aprobado', 'Rechazado', 'Aprobado PMO', 'Devuelto por PMO'];
 const ACCIONES_TYD = {
-  'Aprobado PMO': { tipo: 'aprobar' }                                   // (versión anterior)
+  'Aprobado': { tipo: 'listo' },
+  'Aprobado PMO': { tipo: 'aprobar', rol: 'PMO', requiereEstado: ['Aprobado'] },
+  'Devuelto por PMO': { tipo: 'pendiente', rol: 'PMO', requiereEstado: ['Aprobado'], requiereComentario: true }
 };
 
 /** Operaciones Portuarias puede proponer otro PAK (vuelve al PMO para corregir el empaquetado). */
@@ -83,9 +86,9 @@ const ETAPAS = [
     acciones: { 'Enviar a Factibilidad': { tipo: 'aprobar' },
                 'Enviar a Costos': { tipo: 'aprobar', saltarA: 'COSTOS' },
                 'Cancelado': { tipo: 'cancelar' } } },
-  // T&D aprueba y pasa a Costos; Costos marca "Enviar a PMO" y el PMO da el "Aprobado PMO" para avanzar
+  // T&D ("Aprobado") y Costos ("Enviar a PMO") vuelven al PMO, que da el "Aprobado PMO" para avanzar
   { id: 'TYD',            nombre: 'T&D',                    emails: [/* TODO: correo responsable T&D */],    hoja: 'T&D',           paso: 'TYD',
-    acciones: ACCIONES_TYD },
+    estados: ESTADOS_TYD, acciones: ACCIONES_TYD },
   { id: 'COSTOS',         nombre: 'Costos',                 emails: ['giovanna.espinoza@masisa.com'],        hoja: 'Costos',        paso: 'COSTOS',
     estados: ESTADOS_COSTOS, acciones: ACCIONES_COSTOS },
   { id: 'OP_PORTUARIAS',  nombre: 'Operaciones Portuarias', emails: [/* TODO: correo Op. Portuarias */],     hoja: 'Exportacion',   paso: 'OP_PORTUARIAS', condicion: 'exportacion',
@@ -422,7 +425,7 @@ function crearSolicitud(datos) {
     const carpeta = carpetaProyecto_(solicitante, proyecto);
     const archivo = crearArchivoFactibilidad_(carpeta, {
       numero: numero, proyecto: proyecto, solicitante: solicitante, correo: usuario,
-      fecha: ahora, material: mat, respuestas: respuestasArchivo_(respuestas, null), codigos: v.codigos,
+      fecha: ahora, material: mat, respuestas: respuestasArchivo_(respuestas, null, v.codigos), codigos: v.codigos,
       tipoSolicitud: v.tipoSolicitud, origen: v.origen,
       exportacion: exportacion, embalaje: v.embalaje, destino: v.destino
     });
@@ -604,7 +607,7 @@ function editarSolicitud(numero, datos) {
       numero: numero, proyecto: v.proyecto, solicitante: v.solicitante, correo: r[COL_SOL.CORREO - 1] || usuario,
       fecha: r[COL_SOL.FECHA - 1], editado: ahora, material: v.mat, codigos: v.codigos,
       tipoSolicitud: v.tipoSolicitud, origen: r[COL_SOL.ORIGEN - 1] || '',
-      respuestas: respuestasArchivo_(v.respuestas, leerFactibilidad_()[numero]),
+      respuestas: respuestasArchivo_(v.respuestas, leerFactibilidad_()[numero], v.codigos),
       exportacion: v.exportacion, embalaje: v.embalaje, destino: v.destino
     });
 
@@ -676,7 +679,7 @@ function responderFactibilidad(numero, entrada) {
   if (!puede_(usuario, 'TYD')) {
     throw new Error('Sólo T&D (' + (tyd.emails.join(', ') || 'sin definir') + ') puede responder la factibilidad.');
   }
-  const respuestas = validarRespuestas_(PREGUNTAS_FACTIBILIDAD, entrada || {}, 'Factibilidad');
+  entrada = entrada || {};
 
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -688,16 +691,22 @@ function responderFactibilidad(numero, entrada) {
     if (pasoActualFila_(r) !== tyd.paso) {
       throw new Error('La factibilidad sólo se responde cuando la solicitud está en ' + paso_(tyd.paso).nombre + '.');
     }
-    if (completado_(tyd, estadoEtapa_(tyd, numero, r))) {
-      throw new Error('T&D ya aprobó la solicitud ' + numero + '; no se puede modificar la factibilidad.');
+    const estTyd = estadoEtapa_(tyd, numero, r);
+    if (completado_(tyd, estTyd) || accionDe_(tyd, estTyd).tipo === 'listo') {
+      throw new Error('T&D ya aprobó la factibilidad de ' + numero + '; no se puede modificar (salvo que el PMO la devuelva).');
     }
 
     const ahora = new Date();
     const url = r[COL_SOL.FACTIBILIDAD - 1];
-    registrarFactibilidad_(numero, respuestas.concat([
-      { pregunta: ENC_TYD_POR, respuesta: usuario },
-      { pregunta: ENC_TYD_FECHA, respuesta: ahora }
-    ]), url, ahora);
+    // La factibilidad es por código: entrada = { codigos: { item: { idPregunta: valor } } }
+    // (compatibilidad: respuestas sueltas se aplican a todos los códigos)
+    const codigos = codigosSolicitud_(numero, r, leerCodigos_(), leerFactibilidad_());
+    const porCodigo = codigos.map(function (c) {
+      const resp = entrada.codigos ? entrada.codigos[c.item] : entrada;
+      if (!resp) throw new Error('Falta la factibilidad del código ' + c.item + '.');
+      return { item: c.item, material: c.material, respuestas: validarRespuestas_(PREGUNTAS_FACTIBILIDAD, resp, 'Código ' + c.item) };
+    });
+    registrarFactibilidadCodigos_(numero, porCodigo, usuario, url, ahora);
 
     // Reescribe el archivo con la solicitud del PMO + la respuesta de T&D
     const mat = regenerarArchivo_(numero, r);
@@ -915,7 +924,9 @@ function actualizarEtapa(numero, etapaId, estado, comentario, extras) {
     }
     if (etapa.id === 'TYD' && (accion.tipo === 'aprobar' || accion.tipo === 'listo')) {
       const f = leerFactibilidad_()[numero];
-      if (!f || !f._tydPor) throw new Error('Antes de aprobar, T&D debe responder la factibilidad de ' + numero + '.');
+      const faltan = codigosSolicitud_(numero, r, leerCodigos_(), leerFactibilidad_())
+        .filter(function (c) { return !factCodigo_(f, c.item); }).map(function (c) { return c.item; });
+      if (faltan.length) throw new Error('Antes de aprobar, T&D debe registrar la factibilidad del código ' + faltan.join(', ') + '.');
     }
     if (accion.requiereEmpaquetados) {
       // Cada código debe tener empaquetado y cantidad de piezas para cada destino
@@ -934,6 +945,10 @@ function actualizarEtapa(numero, etapaId, estado, comentario, extras) {
     const ahora = new Date();
     const materialTxt = materialResumen_(codigosSolicitud_(numero, r, leerCodigos_(), leerFactibilidad_()));
     const factUrl = r[COL_SOL.FACTIBILIDAD - 1];
+
+    // Factibilidad: se bloquea cuando T&D la aprueba y se desbloquea si el PMO la devuelve
+    if (etapa.id === 'TYD' && accion.tipo === 'listo') protegerArchivo_(factUrl);
+    if (etapa.id === 'TYD' && estado === 'Devuelto por PMO') desprotegerArchivo_(factUrl);
 
     if (etapa.id === 'PMO') {
       sh.getRange(fila, COL_SOL.ESTADO_PMO, 1, 2).setValues([[estado, seguro_(comentario)]]);
@@ -963,7 +978,6 @@ function actualizarEtapa(numero, etapaId, estado, comentario, extras) {
           });
         });
       }
-      if (etapa.id === 'TYD') protegerArchivo_(factUrl);   // la factibilidad ya no se edita
       if (siguiente && siguiente.id === 'CODIFICACION') {
         const url = crearBriefing_(numero, r);
         if (url) { sh.getRange(fila, COL_SOL.BRIEFING).setValue(url); r[COL_SOL.BRIEFING - 1] = url; }
@@ -1206,7 +1220,8 @@ function actualizarArchivoFactibilidad_(url, carpeta, info) {
 
 /** Escribe las dos pestañas: la solicitud del PMO y la factibilidad de T&D. */
 function escribirArchivo_(libro, info) {
-  [[TAB_PMO, 'Solicitud PMO', info.respuestas.pmo, info.codigos], [TAB_TYD, 'Factibilidad técnica (T&D)', info.respuestas.tyd, null]]
+  [[TAB_PMO, 'Solicitud PMO', info.respuestas.pmo, matrizPmo_(info.codigos)],
+   [TAB_TYD, 'Factibilidad técnica (T&D)', info.respuestas.tyd, info.respuestas.matrizTyd || null]]
     .forEach(function (t) {
       const sh = libro.getSheetByName(t[0]) || libro.insertSheet(t[0]);
       sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
@@ -1219,19 +1234,38 @@ function escribirArchivo_(libro, info) {
  * Respuestas para el archivo: { pmo: [...], tyd: [...] }.
  * `mapa` = respuestas guardadas ({ idPregunta: valor, _tydPor, _tydFecha }).
  */
-function respuestasArchivo_(respuestasPmo, mapa) {
-  let tyd;
-  if (mapa && mapa._tydPor) {
+function respuestasArchivo_(respuestasPmo, mapa, codigos) {
+  let tyd, matrizTyd = null;
+  const lista = codigos || [];
+  if (mapa && mapa._tydPor && lista.some(function (c) { return factCodigo_(mapa, c.item); })) {
     tyd = [
       { pregunta: 'Respondida por', respuesta: mapa._tydPor, seccion: 'Respuesta' },
       { pregunta: 'Fecha respuesta', respuesta: mapa._tydFecha || '', seccion: 'Respuesta' }
-    ].concat(PREGUNTAS_FACTIBILIDAD.map(function (p) {
-      return { pregunta: p.texto, respuesta: mapa[p.id] || '', seccion: p.seccion };
-    }));
+    ];
+    // Factibilidad por código: una columna por código
+    matrizTyd = [['Pregunta'].concat(lista.map(function (c) { return 'Código ' + c.item + ' · ' + c.material; }))]
+      .concat(PREGUNTAS_FACTIBILIDAD.map(function (p) {
+        return [p.texto].concat(lista.map(function (c) { return seguro_((factCodigo_(mapa, c.item) || {})[p.id] || ''); }));
+      }));
   } else {
     tyd = [{ pregunta: 'Estado', respuesta: 'Pendiente de respuesta de T&D', seccion: 'Respuesta' }];
   }
-  return { pmo: respuestasPmo.slice(), tyd: tyd };
+  return { pmo: respuestasPmo.slice(), tyd: tyd, matrizTyd: matrizTyd };
+}
+
+/** Matriz de la solicitud del PMO: una columna por código (como los "Formato 1..N" de la planilla). */
+function matrizPmo_(codigos) {
+  if (!codigos || !codigos.length) return null;
+  return [['Dato'].concat(codigos.map(function (c) { return 'Código ' + c.item; })),
+    ['Material'].concat(codigos.map(function (c) { return seguro_(c.material); })),
+    ['Tipo de material'].concat(codigos.map(function (c) { return c.tipo; })),
+    ['Subfamilia'].concat(codigos.map(function (c) { return c.subfamilia; }))]
+    .concat(PREGUNTAS_PMO.map(function (p) {
+      return [p.texto].concat(codigos.map(function (c) { return seguro_(c.valores[p.id] || ''); }));
+    }))
+    .concat([['Empaquetados (destino · empaquetado · piezas)'].concat(codigos.map(function (c) {
+      return textoEmpaquetados_(c.empaquetados);
+    }))]);
 }
 
 /** Respuestas del PMO guardadas, en el formato de validarRespuestas_. */
@@ -1262,12 +1296,13 @@ function regenerarArchivo_(numero, r) {
   const todas = leerFactibilidad_();
   const mapa = todas[numero];
   const mat = materialFila_(r);
+  const codigos = codigosSolicitud_(numero, r, leerCodigos_(), todas);
   actualizarArchivoFactibilidad_(r[COL_SOL.FACTIBILIDAD - 1], null, {
     numero: numero, proyecto: r[COL_SOL.PROYECTO - 1], solicitante: r[COL_SOL.SOLICITANTE - 1],
     correo: r[COL_SOL.CORREO - 1], fecha: r[COL_SOL.FECHA - 1], material: mat,
-    codigos: codigosSolicitud_(numero, r, leerCodigos_(), todas),
+    codigos: codigos,
     tipoSolicitud: r[COL_SOL.TIPO_SOL - 1] || TIPOS_SOLICITUD[0], origen: r[COL_SOL.ORIGEN - 1] || '',
-    respuestas: respuestasArchivo_(respuestasPmoGuardadas_(mapa, destinoFila_(r), r[COL_SOL.EMBALAJE - 1]), mapa),
+    respuestas: respuestasArchivo_(respuestasPmoGuardadas_(mapa, destinoFila_(r), r[COL_SOL.EMBALAJE - 1]), mapa, codigos),
     exportacion: r[COL_SOL.EXPORTACION - 1] || 'No', embalaje: r[COL_SOL.EMBALAJE - 1] || '',
     destino: destinoFila_(r)
   });
@@ -1294,6 +1329,19 @@ function protegerArchivo_(url) {
     });
   } catch (e) {
     console.warn('No se pudo proteger la factibilidad: ' + e);
+  }
+}
+
+/** Quita la protección (el PMO devolvió la factibilidad a T&D para corregirla). */
+function desprotegerArchivo_(url) {
+  const m = String(url || '').match(/\/d\/([-\w]{20,})/);
+  if (!m) return;
+  try {
+    SpreadsheetApp.openById(m[1]).getSheets().forEach(function (sh) {
+      sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (p) { p.remove(); });
+    });
+  } catch (e) {
+    console.warn('No se pudo desproteger la factibilidad: ' + e);
   }
 }
 
@@ -1508,7 +1556,7 @@ function nombreFactibilidad_(info) {
   return 'Factibilidad ' + info.numero + ' - ' + nombreSeguro_(info.proyecto);
 }
 
-function escribirHoja_(sh, titulo, info, respuestas, codigos) {
+function escribirHoja_(sh, titulo, info, respuestas, matriz) {
   const lista = info.codigos && info.codigos.length ? info.codigos
     : [{ item: 1, material: info.material.d, tipo: info.material.t, subfamilia: info.material.s, valores: {} }];
   const filas = [
@@ -1537,21 +1585,12 @@ function escribirHoja_(sh, titulo, info, respuestas, codigos) {
     filas.push([r.pregunta, seguro_(r.respuesta)]);
   });
 
-  // Matriz de códigos (como los "Formato 1..N" de la planilla)
+  // Matriz por código (filas = datos o preguntas, columnas = códigos)
   let filaMatriz = 0;
-  if (codigos && codigos.length) {
+  if (matriz && matriz.length) {
     filas.push(['', '']);
     filaMatriz = filas.length + 1;
-    filas.push(['Dato'].concat(codigos.map(function (c) { return 'Código ' + c.item; })));
-    filas.push(['Material'].concat(codigos.map(function (c) { return seguro_(c.material); })));
-    filas.push(['Tipo de material'].concat(codigos.map(function (c) { return c.tipo; })));
-    filas.push(['Subfamilia'].concat(codigos.map(function (c) { return c.subfamilia; })));
-    PREGUNTAS_PMO.forEach(function (p) {
-      filas.push([p.texto].concat(codigos.map(function (c) { return seguro_(c.valores[p.id] || ''); })));
-    });
-    filas.push(['Empaquetados (destino · empaquetado · piezas)'].concat(codigos.map(function (c) {
-      return textoEmpaquetados_(c.empaquetados);
-    })));
+    matriz.forEach(function (f) { filas.push(f.slice()); });
   }
   const ancho = filas.reduce(function (m, f) { return Math.max(m, f.length); }, 2);
   filas.forEach(function (f) { while (f.length < ancho) f.push(''); });
@@ -1657,7 +1696,18 @@ function listarSolicitudes_() {
         }),
         historial: historial[numero] || [],
         factibilidad: respuestas[numero] || {},
-        tydRespondida: !!(respuestas[numero] && respuestas[numero]._tydPor),
+        // Factibilidad de T&D por código: { item: { idPregunta: valor } }
+        factCodigos: (function () {
+          const out = {};
+          codigosSolicitud_(numero, r, codigos, respuestas).forEach(function (c) {
+            const f = factCodigo_(respuestas[numero], c.item);
+            if (f) out[c.item] = f;
+          });
+          return out;
+        })(),
+        tydRespondida: codigosSolicitud_(numero, r, codigos, respuestas).every(function (c) {
+          return !!factCodigo_(respuestas[numero], c.item);
+        }),
         tydPor: respuestas[numero] ? respuestas[numero]._tydPor : '',
         tydFecha: respuestas[numero] ? respuestas[numero]._tydFecha : ''
       };
@@ -1719,6 +1769,19 @@ function leerRespuestas_(nombreHoja, preguntas, conTyd) {
       }
       x[p.id] = String(val == null ? '' : val).replace(/^'/, '');
     });
+    if (conTyd) {
+      // Factibilidad por código (filas antiguas sin "Código" aplican a todos: '*')
+      const prev = mapa[num];
+      const iCod = enc.indexOf(limpiar_('Código'));
+      const item = iCod >= 0 && r[iCod] !== '' && r[iCod] != null ? String(Number(r[iCod]) || r[iCod]) : '*';
+      x._codigos = prev && prev._codigos ? prev._codigos : {};
+      if (x._tydPor) {
+        const vals = {};
+        PREGUNTAS_FACTIBILIDAD.forEach(function (p) { if (p.id in x) vals[p.id] = x[p.id]; });
+        x._codigos[item] = vals;
+      }
+      if (prev && !x._tydPor) { x._tydPor = prev._tydPor; x._tydFecha = prev._tydFecha; }
+    }
     mapa[num] = x;
   });
   return mapa;
@@ -1753,6 +1816,48 @@ function upsertEtapa_(etapa, numero, materialTxt, factUrl, estado, comentario, r
 /** Guarda las respuestas en la hoja Factibilidad buscando cada columna por su encabezado. */
 function registrarFactibilidad_(numero, respuestas, url, fecha) {
   registrarRespuestas_(CONFIG.HOJAS.FACTIBILIDAD, numero, respuestas, url, fecha);
+}
+
+/**
+ * Guarda la factibilidad de T&D: una fila por código en la hoja Factibilidad (reemplaza las anteriores
+ * de la solicitud). Columnas por encabezado: Solicitud, Código, Material, preguntas, responsable y fecha.
+ */
+function registrarFactibilidadCodigos_(numero, porCodigo, usuario, url, fecha) {
+  const sh = hoja_(CONFIG.HOJAS.FACTIBILIDAD, ['Solicitud']);
+  const nombres = ['Solicitud', 'Código', 'Material'].concat(PREGUNTAS_FACTIBILIDAD.map(function (p) { return p.texto; }),
+    [ENC_TYD_POR, ENC_TYD_FECHA, 'Link archivo', 'Fecha']);
+  const ultimaCol = Math.max(sh.getLastColumn(), 1);
+  const enc = sh.getRange(1, 1, 1, ultimaCol).getValues()[0].map(limpiar_);
+  const faltantes = nombres.filter(function (n) { return enc.indexOf(limpiar_(n)) < 0; });
+  if (faltantes.length) {
+    if (sh.getMaxColumns() < enc.length + faltantes.length) {
+      sh.insertColumnsAfter(sh.getMaxColumns(), enc.length + faltantes.length - sh.getMaxColumns());
+    }
+    sh.getRange(1, enc.length + 1, 1, faltantes.length).setValues([faltantes]).setFontWeight('bold');
+    faltantes.forEach(function (n) { enc.push(limpiar_(n)); });
+  }
+  const n = sh.getLastRow() - 1;
+  if (n > 0) {
+    const col = sh.getRange(2, 1, n, 1).getValues();
+    for (let i = col.length - 1; i >= 0; i--) {
+      if (String(col[i][0]).trim() === String(numero)) sh.deleteRow(i + 2);
+    }
+  }
+  const filas = porCodigo.map(function (c) {
+    const fila = new Array(enc.length).fill('');
+    const poner = function (h, v) { fila[enc.indexOf(limpiar_(h))] = v; };
+    poner('Solicitud', numero); poner('Código', c.item); poner('Material', seguro_(c.material));
+    c.respuestas.forEach(function (x) { poner(x.pregunta, seguro_(x.respuesta)); });
+    poner(ENC_TYD_POR, usuario); poner(ENC_TYD_FECHA, fecha); poner('Link archivo', url); poner('Fecha', fecha);
+    return fila;
+  });
+  if (filas.length) sh.getRange(sh.getLastRow() + 1, 1, filas.length, enc.length).setValues(filas);
+}
+
+/** Factibilidad de un código (o la general de versiones anteriores), o null si T&D no la registró. */
+function factCodigo_(mapa, item) {
+  if (!mapa || !mapa._codigos) return null;
+  return mapa._codigos[item] || mapa._codigos['*'] || null;
 }
 
 function registrarRespuestasPmo_(numero, respuestas, url, fecha) {
