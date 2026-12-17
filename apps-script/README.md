@@ -89,14 +89,14 @@ Todo se registra en la planilla *Tableros*.
     opcionales al crear y obligatorios para *Solicitar creación códigos*. **Nacional sólo admite empaquetados
     nacionales (N…) y Exportación sólo de exportación (E…)** (se completan con *Editar solicitud*,
     que en las dos instancias del PMO no reinicia el flujo).
-- **Tipo de solicitud**: *Nuevo código*, *Nuevo diseño* o *Nuevo formato*.
-  - *Nuevo diseño*: se pide **nombre del diseño** (libre), **Línea MKT** (Ceniza / Cálido) y **Marca** (Diseño /
-    Color / Blanco). *Pendiente (Giovanna)*: bajar/actualizar el catálogo de diseños.
-  - *Nuevo formato*: se ingresan **Ancho y Largo** de la hoja (medidas nuevas en mm; el espesor sigue siendo del
-    catálogo). Cada formato (ancho x largo, uno por hoja) queda en la hoja **`Formatos nuevos`** (una fila por código con todos sus datos: proyecto, solicitante, material,
-    tipo, subfamilia, espesor, ancho, largo, familia, sustrato, acabado, diseño, destino y empaquetados) y sus medidas pasan
-    a estar disponibles en el catálogo de Ancho y Largo para las siguientes solicitudes.
-  - En cada código, **＋ Nuevo diseño** / **＋ Nuevo formato** abren una solicitud nueva aparte con ese código.
+- **Nuevo diseño / Nuevo formato**: se piden con los botones al pie de cada código (o eligiendo el tipo en la
+  solicitud). Se **despliega una ventana** que pide sólo lo necesario y crea una **solicitud nueva aparte**; el resto
+  de los datos (material, espesor, acabado, empaquetado…) se toma del código desde donde se abre.
+  - *Nuevo formato*: sólo **Ancho y Largo de cada hoja** (una o más hojas). Cada hoja queda en la hoja
+    **`Formatos nuevos`** (con todos sus datos) y sus medidas pasan al catálogo de Ancho y Largo.
+  - *Nuevo diseño*: sólo **Nombre del diseño**, **Línea MKT** (Ceniza / Cálido) y **Marca** (Diseño / Color / Blanco).
+    *Pendiente (Giovanna)*: bajar/actualizar el catálogo de diseños.
+- **Acciones de cada código** (al pie de la tarjeta): ⧉ Duplicar, ＋ Nuevo diseño, ＋ Nuevo formato y ✕ Quitar.
 - **Duplicar un código**: el duplicado queda **al final** y se puede editar todo (diseño/color, medidas,
   empaquetado…) **menos el tipo de material**.
 - **🔎 Ver factibilidad**: en cada tarjeta, para todas las áreas (solicitud del PMO + respuesta de T&D).

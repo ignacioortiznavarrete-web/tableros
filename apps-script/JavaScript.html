@@ -406,12 +406,6 @@
       '<div class="codigo-head">' +
         '<span class="codigo-num" data-codigo-num>Código ' + n + '</span>' +
         '<span class="codigo-res" data-codigo-res>' + esc(c ? c.material : 'Sin material') + '</span>' +
-        '<span class="codigo-acc">' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-nueva-sol="Nuevo diseño" title="Abrir una solicitud de nuevo diseño con este código">＋ Nuevo diseño</button>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-nueva-sol="Nuevo formato" title="Abrir una solicitud de nuevo formato con este código">＋ Nuevo formato</button>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-duplicar title="Duplicar este código">⧉ Duplicar</button>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-quitar title="Quitar este código">✕ Quitar</button>' +
-        '</span>' +
       '</div>' +
       '<div class="fields">' +
         '<div class="field full"><label>Material (descripción) <span class="req">*</span></label>' +
@@ -429,6 +423,13 @@
         '<div class="emp-title">Empaquetado y cantidad de piezas <span class="hint">· uno o más por destino</span></div>' +
         '<div class="emp-rows" data-emps>' + ((c && c.empaquetados) || []).map(empaquetadoHtml).join('') + '</div>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-agregar-emp>＋ Agregar empaquetado</button>' +
+      '</div>' +
+      // Acciones del código, al pie
+      '<div class="codigo-pie">' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-duplicar title="Duplicar este código (queda al final)">⧉ Duplicar</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-nueva-sol="Nuevo diseño" title="Solicitar un nuevo diseño para este código">＋ Nuevo diseño</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-nueva-sol="Nuevo formato" title="Solicitar un nuevo formato (ancho x largo) para este código">＋ Nuevo formato</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm btn-quitar" data-quitar title="Quitar este código">✕ Quitar</button>' +
       '</div>' +
     '</div>';
   }
@@ -644,7 +645,7 @@
     form.addEventListener('click', function (ev) {
       if (ev.target.closest('[data-agregar-codigo]')) { agregarCodigo(form); sincronizarEmpaquetados(form); aplicarTipo(form); return; }
       const ns = ev.target.closest('[data-nueva-sol]');
-      if (ns) { abrirNuevaSolicitud(form, ns.closest('[data-codigo]'), ns.dataset.nuevaSol); return; }
+      if (ns) { abrirVentanaNueva(form, ns.closest('[data-codigo]'), ns.dataset.nuevaSol); return; }
       const addEmp = ev.target.closest('[data-agregar-emp]');
       if (addEmp) {
         const usados = destinosMarcados(form);
@@ -688,7 +689,15 @@
     onRuta();
     sincronizarEmpaquetados(form);
     form.querySelectorAll('input[name=tipoSolicitud]').forEach(function (r) {
-      r.addEventListener('change', function () { aplicarTipo(form); });
+      r.addEventListener('change', function () {
+        // En una solicitud nueva, "Nuevo diseño" / "Nuevo formato" abren su ventana (sobre el código 1)
+        if (!form.dataset.num && r.value !== APP.data.tiposSolicitud[0]) {
+          form.querySelector('input[name=tipoSolicitud][value="' + APP.data.tiposSolicitud[0] + '"]').checked = true;
+          abrirVentanaNueva(form, form.querySelector('[data-codigo]'), r.value);
+          return;
+        }
+        aplicarTipo(form);
+      });
     });
     aplicarTipo(form);
     form.addEventListener('reset', function () {
@@ -741,26 +750,118 @@
       tipo === 'Nuevo formato' ? 'Ancho y Largo de la hoja son medidas nuevas en mm; quedan registradas en "Formatos nuevos".' : '';
   }
 
-  /** Abre una solicitud nueva (nuevo diseño / nuevo formato) con el código precargado. */
-  function abrirNuevaSolicitud(form, card, tipo) {
-    const m = document.getElementById('modal');
-    if (!m.hidden && !confirm('Se cerrará la edición actual sin guardar. ¿Abrir la nueva solicitud?')) return;
-    const c = datosCodigo(card, 0, null);
-    const sol = {
-      tipoSolicitud: tipo, origen: form.dataset.num || '',
-      proyecto: form.elements.proyecto.value, solicitante: form.elements.solicitante.value,
-      destino: destinosMarcados(form).join(' y '), embalaje: form.elements.embalaje.value,
-      codigos: [{ material: c.material, tipo: c.tipo, subfamilia: c.subfamilia, valores: c.respuestas, empaquetados: c.empaquetados }]
+  /**
+   * Ventana de Nuevo diseño / Nuevo formato: pide SÓLO esos datos y crea una solicitud nueva aparte.
+   *  - Nuevo formato: Ancho y Largo de cada hoja (una o más hojas; cada una queda en "Formatos nuevos").
+   *  - Nuevo diseño: nombre del diseño, Línea MKT y Marca.
+   * El resto (material, espesor, acabado, empaquetado…) se toma del código desde donde se abre.
+   */
+  function abrirVentanaNueva(form, card, tipo) {
+    const n = Array.prototype.indexOf.call(form.querySelectorAll('[data-codigo]'), card) + 1;
+    const esFormato = tipo === 'Nuevo formato';
+    // El código y los datos generales deben estar completos (salvo lo que pide la ventana)
+    const faltan = [];
+    const ignorar = esFormato ? /Ancho|Largo/ : /Diseño|Línea MKT|Marca \(nuevo/;
+    function marcar(control, etiqueta) {
+      if (ignorar.test(etiqueta)) return;
+      control.classList.add('invalid'); faltan.push(etiqueta);
+    }
+    form.querySelectorAll('.invalid').forEach(function (x) { x.classList.remove('invalid'); });
+    if (!form.elements.proyecto.value.trim()) marcar(form.elements.proyecto, 'Proyecto');
+    if (!form.elements.solicitante.value.trim()) marcar(form.elements.solicitante, 'Solicitante');
+    if (!form.elements.embalaje.value) marcar(form.elements.embalaje, '¿Requiere embalaje especial?');
+    if (!destinosMarcados(form).length) marcar(form.querySelector('[data-multi-txt]'), 'Destino del producto');
+    const c = datosCodigo(card, n, marcar);
+    if (!esFormato && card.dataset.desnudo === '1') {
+      toast('El código ' + n + ' es un material desnudo: no lleva diseño.', 'bad');
+      return;
+    }
+    if (faltan.length) {
+      toast('Para pedir un ' + tipo.toLowerCase() + ', completa primero: ' + faltan.slice(0, 5).join(', ') +
+        (faltan.length > 5 ? '…' : ''), 'bad');
+      const primero = form.querySelector('.invalid');
+      if (primero) primero.focus();
+      return;
+    }
+
+    const lineas = (APP.data.preguntasPmo.filter(function (p) { return p.id === 'lineaMkt'; })[0] || {}).opciones || [];
+    const marcas = (APP.data.preguntasPmo.filter(function (p) { return p.id === 'marcaDiseno'; })[0] || {}).opciones || [];
+    function filaHoja() {
+      return '<div class="hoja-row" data-hoja>' +
+        '<input class="input" type="number" min="1" step="any" placeholder="Ancho (mm)" data-ancho>' +
+        '<span class="hoja-x">×</span>' +
+        '<input class="input" type="number" min="1" step="any" placeholder="Largo (mm)" data-largo>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-quitar-hoja aria-label="Quitar hoja">✕</button></div>';
+    }
+    let v = document.getElementById('ventana');
+    if (!v) { v = document.createElement('div'); v.id = 'ventana'; v.className = 'modal-back ventana'; document.body.appendChild(v); }
+    v.innerHTML = '<div class="modal mini" role="dialog" aria-modal="true">' +
+      '<div class="modal-head"><div><div class="req-num">Solicitud nueva · desde Código ' + n + '</div><h3>' + esc(tipo) + '</h3>' +
+        '<div class="hint">' + esc(c.material + ' · ' + c.tipo + ' · ' + c.subfamilia) + '</div></div>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cerrar-ventana aria-label="Cerrar">✕</button></div>' +
+      '<form class="card-body" id="form-ventana" novalidate>' +
+        (esFormato ?
+          '<p class="hint" style="margin-top:0">Ingresa el <b>ancho y largo de cada hoja</b>. Cada formato queda registrado en la hoja <b>Formatos nuevos</b>.</p>' +
+          '<div class="hojas" data-hojas>' + filaHoja() + '</div>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-otra-hoja>＋ Otra hoja</button>'
+        : '<div class="fields">' +
+            '<div class="field full"><label>Nombre del diseño <span class="req">*</span></label><input class="input" name="nombre" placeholder="Ej. Roble Andino"></div>' +
+            '<div class="field"><label>Línea MKT <span class="req">*</span></label><select class="select" name="linea"><option value="">Selecciona…</option>' +
+              lineas.map(function (o) { return '<option>' + esc(o) + '</option>'; }).join('') + '</select></div>' +
+            '<div class="field"><label>Marca <span class="req">*</span></label><select class="select" name="marca"><option value="">Selecciona…</option>' +
+              marcas.map(function (o) { return '<option>' + esc(o) + '</option>'; }).join('') + '</select></div>' +
+          '</div>') +
+        '<div class="actions"><button type="button" class="btn btn-ghost" data-cerrar-ventana>Cancelar</button>' +
+          '<button type="submit" class="btn btn-primary">Crear solicitud de ' + esc(tipo.toLowerCase()) + '</button></div>' +
+      '</form></div>';
+    v.hidden = false;
+    const fv = document.getElementById('form-ventana');
+    const primero = fv.querySelector('input');
+    if (primero) primero.focus();
+    v.onclick = function (ev) {
+      if (ev.target === v || ev.target.closest('[data-cerrar-ventana]')) { v.hidden = true; return; }
+      if (ev.target.closest('[data-otra-hoja]')) { fv.querySelector('[data-hojas]').insertAdjacentHTML('beforeend', filaHoja()); return; }
+      const q = ev.target.closest('[data-quitar-hoja]');
+      if (q && fv.querySelectorAll('[data-hoja]').length > 1) q.closest('[data-hoja]').remove();
     };
-    m.innerHTML = '<div class="modal wide" role="dialog" aria-modal="true">' +
-      '<div class="modal-head"><div><div class="req-num">Nueva solicitud</div><h3>' + esc(tipo) + '</h3></div>' +
-        '<button class="btn btn-ghost btn-sm" data-cancelar aria-label="Cerrar">✕</button></div>' +
-      formularioHtml(sol, 'nuevo') + '</div>';
-    m.hidden = false;
-    m.onclick = function (ev) {
-      if (ev.target === m || ev.target.closest('[data-cancelar]')) m.hidden = true;
-    };
-    initFormulario(document.getElementById('form-sol-n'), sol);
+    fv.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      fv.querySelectorAll('.invalid').forEach(function (x) { x.classList.remove('invalid'); });
+      let codigos = [];
+      const base = { material: c.material, tipo: c.tipo, subfamilia: c.subfamilia, empaquetados: c.empaquetados };
+      if (esFormato) {
+        let error = false;
+        fv.querySelectorAll('[data-hoja]').forEach(function (h) {
+          const a = h.querySelector('[data-ancho]'), l = h.querySelector('[data-largo]');
+          if (!(Number(a.value) > 0)) { a.classList.add('invalid'); error = true; }
+          if (!(Number(l.value) > 0)) { l.classList.add('invalid'); error = true; }
+          codigos.push(Object.assign({}, base, { respuestas: Object.assign({}, c.respuestas, { ancho: a.value, largo: l.value }) }));
+        });
+        if (error) { toast('Indica ancho y largo (mm) de cada hoja.', 'bad'); return; }
+      } else {
+        const nombre = fv.elements.nombre, linea = fv.elements.linea, marca = fv.elements.marca;
+        [nombre, linea, marca].forEach(function (x) { if (!x.value.trim()) x.classList.add('invalid'); });
+        if (fv.querySelector('.invalid')) { toast('Indica el nombre, la Línea MKT y la Marca del diseño.', 'bad'); return; }
+        codigos = [Object.assign({}, base, { respuestas: Object.assign({}, c.respuestas,
+          { diseno: nombre.value.trim(), lineaMkt: linea.value, marcaDiseno: marca.value }) })];
+      }
+      const datos = {
+        proyecto: form.elements.proyecto.value, solicitante: form.elements.solicitante.value,
+        destino: destinosMarcados(form), embalaje: form.elements.embalaje.value,
+        tipoSolicitud: tipo, origen: form.dataset.num || '', codigos: codigos
+      };
+      const btn = fv.querySelector('[type=submit]');
+      cargando(btn, true, 'Creando…');
+      google.script.run
+        .withSuccessHandler(function (res) {
+          v.hidden = true;
+          APP.data.solicitudes = res.solicitudes;
+          renderFlow();
+          toast('Se creó ' + res.numero + ' (' + tipo + ').', 'ok');
+        })
+        .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
+        .crearSolicitud(datos);
+    });
   }
 
   function enviarSolicitud(ev) {

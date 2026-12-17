@@ -381,6 +381,19 @@
   .fact-codigo .section-title:first-child { margin-top: 4px; }
   .fact-seccion th { background: var(--primary-soft) !important; color: var(--primary) !important; text-transform: uppercase; font-size: 11.5px; letter-spacing: .04em; }
 
+  /* Acciones al pie de cada código */
+  .codigo-pie { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
+  .codigo-pie .btn-quitar { color: var(--bad); }
+
+  /* Ventana de nuevo diseño / nuevo formato */
+  .modal-back.ventana { z-index: 45; }
+  .modal.mini { max-width: 520px; text-align: left; padding: 0; }
+  .modal.mini .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 20px 22px 12px; border-bottom: 1px solid var(--border); }
+  .modal.mini .modal-head h3 { margin: 2px 0; }
+  .hojas { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+  .hoja-row { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 8px; align-items: center; }
+  .hoja-x { color: var(--muted); font-weight: 700; }
+
   .route {
     grid-column: 1 / -1; font-size: 12.5px; color: #334155; padding: 10px 12px;
     background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
