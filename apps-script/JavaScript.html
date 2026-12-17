@@ -277,7 +277,8 @@
         control = '<input class="input" type="' + (p.tipo === 'number' ? 'number' : p.tipo) +
           '" step="any" name="f_' + p.id + '" value="' + esc(actual) + '">';
       }
-      return titulo + '<div class="field' + full + '"' + dep + (p.soloRecubiertos ? ' data-solo-recubiertos' : '') + '><label>' +
+      return titulo + '<div class="field' + full + '"' + dep + (p.soloRecubiertos ? ' data-solo-recubiertos' : '') +
+        (p.soloTipo ? ' data-solo-tipo="' + esc(p.soloTipo) + '" hidden' : '') + '><label>' +
         esc(p.texto) + req + '</label>' + control + '</div>';
     }).join('') + (seccionActual === null ? '' : '</div>');
   }
@@ -445,11 +446,12 @@
     '</div>';
   }
 
-  /** Empaquetados del catálogo según el destino: E… para Exportación, N… para Nacional (I… y R… en ambos). */
+  /** Empaquetados del catálogo según el destino: E… para Exportación, N… para Nacional. */
   function opcionesEmpaquetado(destino, actual) {
+    // Nacional: sólo empaquetados nacionales (N…); Exportación: sólo de exportación (E…)
     const pref = destino === 'Exportación' ? 'E' : 'N';
     return '<option value="">Empaquetado…</option>' + APP.data.empaquetados.filter(function (o) {
-      return o.charAt(0) === pref || /^[IR]/.test(o) || o === actual;
+      return o.charAt(0) === pref;
     }).map(function (o) { return '<option' + (o === actual ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('');
   }
 
@@ -485,6 +487,7 @@
     }
     function onMaterial() {
       const filas = filasMaterial();
+      const tipoPrevio = selTipo.value;   // se conserva si sigue siendo válido (el 'change' se repite al salir del campo)
       if (!inMat.value.trim()) {
         hint.className = 'hint'; hint.textContent = 'Escribe para buscar en la hoja Reglas.';
         inMat.classList.remove('invalid');
@@ -496,14 +499,25 @@
         hint.className = 'hint ok'; hint.textContent = 'Material encontrado en Reglas.';
         inMat.classList.remove('invalid');
       }
-      const tipos = unicos(filas.map(function (x) { return x.t; }));
+      let tipos = unicos(filas.map(function (x) { return x.t; }));
+      const fijo = card.dataset.tipoFijo;
+      if (fijo) {
+        // Duplicado: el tipo de material no se cambia
+        if (filas.length && tipos.indexOf(fijo) < 0) {
+          hint.className = 'hint bad'; hint.textContent = 'Este material no tiene el tipo ' + fijo + ' (el tipo de material no se cambia al duplicar).';
+          inMat.classList.add('invalid');
+        }
+        tipos = tipos.filter(function (t) { return t === fijo; });
+      }
       selTipo.innerHTML = '<option value="">' + (tipos.length ? 'Selecciona el tipo…' : 'Primero elige el material') + '</option>' +
         tipos.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('');
-      selTipo.disabled = !tipos.length;
+      selTipo.disabled = !tipos.length || !!fijo;
       if (tipos.length === 1) selTipo.value = tipos[0];
+      else if (tipos.indexOf(tipoPrevio) >= 0) selTipo.value = tipoPrevio;
       onTipo();
     }
     function onTipo() {
+      const subPrevia = selSub.value;
       const filas = filasMaterial().filter(function (x) { return x.t === selTipo.value; });
       selSub.innerHTML = '<option value="">' + (filas.length ? 'Selecciona la subfamilia…' : 'Primero elige el tipo') + '</option>' +
         filas.map(function (x) {
@@ -511,6 +525,7 @@
         }).join('');
       selSub.disabled = !filas.length;
       if (filas.length === 1) selSub.value = filas[0].s;
+      else if (filas.some(function (x) { return x.s === subPrevia; })) selSub.value = subPrevia;
       onSub();
     }
     function onSub() {
@@ -520,8 +535,8 @@
         'Combinación válida: ' + fila.d + ' · ' + fila.t + ' · ' + fila.s + (fila.sn ? ' (' + fila.sn + ')' : '');
       res.textContent = fila ? fila.d + ' · ' + fila.t + ' · ' + fila.s : (inMat.value || 'Sin material');
       // Familia, Sustrato y Acabado según Reglas
-      campo('familia').value = fila ? fila.fam : '';
-      campo('sustrato').value = fila ? sustratoDe(fila.t) : '';
+      if (campo('familia')) campo('familia').value = fila ? fila.fam : '';
+      if (campo('sustrato')) campo('sustrato').value = fila ? sustratoDe(fila.t) : '';
       const selAc = campo('acabado');
       const previo = selAc.value;
       const acabados = fila ? fila.acabados : [];
@@ -533,7 +548,8 @@
       onAcabado();
       // Desnudos (GRUPO C en Reglas): sin Diseño ni Textura
       const desnudo = !!fila && fila.g === 'C';
-      card.querySelectorAll('[data-solo-recubiertos]').forEach(function (f) { f.hidden = desnudo; });
+      card.dataset.desnudo = desnudo ? '1' : '';
+      visibilidadCodigo(card);
       const aviso = card.querySelector('[data-desnudo]');
       if (aviso) aviso.hidden = !desnudo;
     }
@@ -608,10 +624,15 @@
     const tmp = document.createElement('div');
     tmp.innerHTML = codigoHtml(0, valores || null, form.dataset.dl);
     const card = tmp.firstChild;
+    if (valores && valores.tipoFijo) card.dataset.tipoFijo = valores.tipoFijo;
     if (despuesDe) despuesDe.after(card); else caja.appendChild(card);
     initCodigo(card, valores || null);
     renumerarCodigos(form);
-    card.querySelector('[name=material]').focus();
+    aplicarTipo(form);
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const foco = valores && valores.tipoFijo ? card.querySelector('[name=f_diseno]') || card.querySelector('[name=material]')
+      : card.querySelector('[name=material]');
+    foco.focus();
   }
 
   function initFormulario(form, sol) {
@@ -638,8 +659,9 @@
         if (form.querySelectorAll('[data-codigo]').length > 1) { card.remove(); renumerarCodigos(form); }
       } else if (ev.target.closest('[data-duplicar]')) {
         const d = datosCodigo(card, 0, null);
-        agregarCodigo(form, card, { material: d.material, tipo: d.tipo, subfamilia: d.subfamilia, valores: d.respuestas,
-          empaquetados: d.empaquetados });
+        // El duplicado queda al final y conserva el tipo de material (se puede editar todo lo demás, ej. el diseño/color)
+        agregarCodigo(form, null, { material: d.material, tipo: d.tipo, subfamilia: d.subfamilia, valores: d.respuestas,
+          empaquetados: d.empaquetados, tipoFijo: d.tipo });
       }
     });
 
@@ -690,7 +712,20 @@
   }
 
   /** Nuevo diseño / nuevo formato: esos campos se escriben libres (no se validan contra el catálogo). */
+  /** Oculta Diseño/Textura en desnudos y los datos de nuevo diseño si la solicitud no es de ese tipo. */
+  function visibilidadCodigo(card) {
+    const form = card.closest('form');
+    const tipo = form ? tipoSolicitudDe(form) : '';
+    const desnudo = card.dataset.desnudo === '1';
+    card.querySelectorAll('.field').forEach(function (f) {
+      const porDesnudo = f.hasAttribute('data-solo-recubiertos') && desnudo;
+      const porTipo = f.hasAttribute('data-solo-tipo') && f.getAttribute('data-solo-tipo') !== tipo;
+      if (f.hasAttribute('data-solo-recubiertos') || f.hasAttribute('data-solo-tipo')) f.hidden = porDesnudo || porTipo;
+    });
+  }
+
   function aplicarTipo(form) {
+    form.querySelectorAll('[data-codigo]').forEach(visibilidadCodigo);
     const tipo = tipoSolicitudDe(form);
     const libres = APP.data.libresPorTipo[tipo] || [];
     form.querySelectorAll('[data-codigo] [name^="f_"]').forEach(function (c) {
@@ -698,12 +733,12 @@
       const libre = libres.indexOf(id) >= 0;
       c.toggleAttribute('data-libre', libre);
       if (c.tagName === 'INPUT' && c.hasAttribute('data-lista')) {
-        c.placeholder = libre ? (id === 'diseno' ? 'Nombre / código del nuevo diseño' : 'Nueva medida en mm') : 'Escribe para buscar…';
+        c.placeholder = libre ? (id === 'diseno' ? 'Nombre del nuevo diseño' : 'Nueva medida en mm') : 'Escribe para buscar…';
       }
     });
     const hint = form.querySelector('[data-tipo-hint]');
-    if (hint) hint.textContent = tipo === 'Nuevo diseño' ? 'El Diseño se escribe libre (no está en el catálogo). Adjunta imágenes del diseño.' :
-      tipo === 'Nuevo formato' ? 'Espesor, Ancho y Largo son medidas nuevas en mm (no están en el catálogo).' : '';
+    if (hint) hint.textContent = tipo === 'Nuevo diseño' ? 'Indica el nombre del diseño (libre), la Línea MKT y la Marca. Adjunta imágenes del diseño.' :
+      tipo === 'Nuevo formato' ? 'Ancho y Largo de la hoja son medidas nuevas en mm; quedan registradas en "Formatos nuevos".' : '';
   }
 
   /** Abre una solicitud nueva (nuevo diseño / nuevo formato) con el código precargado. */

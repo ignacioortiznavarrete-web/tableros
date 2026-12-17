@@ -86,13 +86,18 @@ Todo se registra en la planilla *Tableros*.
   - **Desnudos** (GRUPO = C en la columna L de Reglas) no llevan Diseño ni Textura (quedan *N/A*).
   - **Empaquetados**: cada código puede tener varios, cada uno con destino, empaquetado (catálogo, filtrado
     por destino) y **cantidad de piezas**. Si el destino es Nacional y Exportación se indican ambos. Son
-    opcionales al crear y obligatorios para *Solicitar creación códigos* (se completan con *Editar solicitud*,
+    opcionales al crear y obligatorios para *Solicitar creación códigos*. **Nacional sólo admite empaquetados
+    nacionales (N…) y Exportación sólo de exportación (E…)** (se completan con *Editar solicitud*,
     que en las dos instancias del PMO no reinicia el flujo).
-- **Tipo de solicitud** (*pendiente*: la información de *Nuevo diseño* y *Nuevo formato* la define Giovanna):
-  *Nuevo código*, *Nuevo diseño* (el Diseño se escribe libre) o *Nuevo formato*
-  (Espesor, Ancho y Largo son medidas nuevas en mm). En cada código los botones **＋ Nuevo diseño** y
-  **＋ Nuevo formato** abren una **solicitud nueva aparte** con ese código precargado (queda registrada la
-  solicitud de origen).
+- **Tipo de solicitud**: *Nuevo código*, *Nuevo diseño* o *Nuevo formato*.
+  - *Nuevo diseño*: se pide **nombre del diseño** (libre), **Línea MKT** (Ceniza / Cálido) y **Marca** (Diseño /
+    Color / Blanco). *Pendiente (Giovanna)*: bajar/actualizar el catálogo de diseños.
+  - *Nuevo formato*: se ingresan **Ancho y Largo** de la hoja (medidas nuevas en mm; el espesor sigue siendo del
+    catálogo). Cada formato (ancho x largo, uno por hoja) queda en la hoja **`Formatos nuevos`** y sus medidas pasan
+    a estar disponibles en el catálogo de Ancho y Largo para las siguientes solicitudes.
+  - En cada código, **＋ Nuevo diseño** / **＋ Nuevo formato** abren una solicitud nueva aparte con ese código.
+- **Duplicar un código**: el duplicado queda **al final** y se puede editar todo (diseño/color, medidas,
+  empaquetado…) **menos el tipo de material**.
 - **🔎 Ver factibilidad**: en cada tarjeta, para todas las áreas (solicitud del PMO + respuesta de T&D).
 - **Procesos, tareas, consultas y validaciones**: el PMO las agrega en cada solicitud con fecha y un
   responsable opcional (al que se le avisa por correo). Todas las áreas las ven; las vencidas se marcan en

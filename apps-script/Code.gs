@@ -36,7 +36,8 @@ const CONFIG = {
     HISTORIAL: 'Historial',
     ADJUNTOS: 'Adjuntos',
     CODIGOS: 'Codigos',                   // una fila por código solicitado
-    TAREAS: 'Tareas'                      // procesos, tareas, consultas y validaciones con fecha
+    TAREAS: 'Tareas',                     // procesos, tareas, consultas y validaciones con fecha
+    FORMATOS: 'Formatos nuevos'           // ancho x largo de las solicitudes de nuevo formato
   },
   // Rol Administrador: puede crear, editar y cambiar el estado en TODAS las etapas
   // (útil para probar el flujo completo). Quitar el correo al pasar a producción.
@@ -146,6 +147,11 @@ const PREGUNTAS_PMO = [
   // Diseño y Textura no aplican a los desnudos (GRUPO "C" en la columna L de Reglas)
   { id: 'diseno',          seccion: S_PMO, texto: 'Diseño= Aplica en Desnudos y Recubiertos (Melaminas, Pintados y Enchapados)',
     tipo: 'lista', catalogo: 'diseno', requerida: true, soloRecubiertos: true },
+  // Nuevo diseño: además del nombre (campo Diseño, libre) se pide Línea MKT y Marca del diseño
+  { id: 'lineaMkt',        seccion: S_PMO, texto: 'Línea MKT (nuevo diseño)', tipo: 'select', requerida: true,
+    opciones: ['Ceniza', 'Cálido'], soloTipo: 'Nuevo diseño', soloRecubiertos: true },
+  { id: 'marcaDiseno',     seccion: S_PMO, texto: 'Marca (nuevo diseño)', tipo: 'select', requerida: true,
+    opciones: ['Diseño', 'Color', 'Blanco'], soloTipo: 'Nuevo diseño', soloRecubiertos: true },
   { id: 'textura',         seccion: S_PMO, texto: 'Textura= Aplica solo para Melaminas',
     tipo: 'select', catalogo: 'textura', requerida: true, soloRecubiertos: true },
   { id: 'acabado',         seccion: S_PMO, texto: 'Acabado= Aplica en Desnudos y Recubiertos (Melaminas, Pintados y Enchapados)',
@@ -159,7 +165,51 @@ const PREGUNTAS_PMO = [
 
 /** Opciones de una pregunta: las propias o las de su catálogo. */
 function opcionesDe_(p) {
-  return p.opciones || (p.catalogo ? CATALOGOS[p.catalogo] : null) || [];
+  const base = p.opciones || (p.catalogo ? CATALOGOS[p.catalogo] : null) || [];
+  // Ancho y Largo: el catálogo más las medidas de "Formatos nuevos"
+  if (p.catalogo === 'ancho' || p.catalogo === 'largo') {
+    const extra = formatosNuevos_()[p.catalogo].filter(function (x) { return base.indexOf(x) < 0; });
+    return extra.length ? base.concat(extra) : base;
+  }
+  return base;
+}
+
+const ENC_FORMATOS = ['Solicitud', 'Código', 'Ancho (mm)', 'Largo (mm)', 'Formato (hoja)', 'Fecha', 'Estado'];
+let _formatos = null;
+
+/** Medidas registradas en "Formatos nuevos": { ancho: [...], largo: [...] } (se lee una vez por ejecución). */
+function formatosNuevos_() {
+  if (_formatos) return _formatos;
+  _formatos = { ancho: [], largo: [] };
+  const sh = ss_().getSheetByName(CONFIG.HOJAS.FORMATOS);
+  if (!sh || sh.getLastRow() < 2) return _formatos;
+  sh.getRange(2, 3, sh.getLastRow() - 1, 2).getValues().forEach(function (r) {
+    const a = limpiar_(r[0]), l = limpiar_(r[1]);
+    if (a && _formatos.ancho.indexOf(a) < 0) _formatos.ancho.push(a);
+    if (l && _formatos.largo.indexOf(l) < 0) _formatos.largo.push(l);
+  });
+  return _formatos;
+}
+
+/** Registra los formatos (ancho x largo, uno por hoja) de una solicitud de nuevo formato. */
+function registrarFormatos_(numero, codigos, fecha) {
+  const sh = hoja_(CONFIG.HOJAS.FORMATOS, ENC_FORMATOS);
+  const n = sh.getLastRow() - 1;
+  if (n > 0) {
+    const col = sh.getRange(2, 1, n, 1).getValues();
+    for (let i = col.length - 1; i >= 0; i--) if (String(col[i][0]).trim() === String(numero)) sh.deleteRow(i + 2);
+  }
+  const vistos = {};
+  const filas = codigos.filter(function (c) {
+    const k = c.valores.ancho + 'x' + c.valores.largo;
+    if (vistos[k]) return false;
+    vistos[k] = true;
+    return true;
+  }).map(function (c) {
+    return [numero, c.item, c.valores.ancho, c.valores.largo, c.valores.ancho + ' x ' + c.valores.largo, fecha, 'Solicitado'];
+  });
+  if (filas.length) sh.getRange(sh.getLastRow() + 1, 1, filas.length, ENC_FORMATOS.length).setValues(filas);
+  _formatos = null;
 }
 
 /** Preguntas con sus opciones resueltas (para enviarlas a la interfaz). */
@@ -252,10 +302,10 @@ const ENC_SOL = [
 
 /**
  * Tipos de solicitud. En "Nuevo diseño" el Diseño se escribe libre (no está en el catálogo) y en
- * "Nuevo formato" Espesor, Ancho y Largo son medidas nuevas en mm.
+ * "Nuevo formato" Ancho y Largo (la hoja) son medidas nuevas en mm; quedan en la hoja "Formatos nuevos".
  */
 const TIPOS_SOLICITUD = ['Nuevo código', 'Nuevo diseño', 'Nuevo formato'];
-const LIBRES_POR_TIPO = { 'Nuevo diseño': ['diseno'], 'Nuevo formato': ['espesor', 'ancho', 'largo'] };
+const LIBRES_POR_TIPO = { 'Nuevo diseño': ['diseno'], 'Nuevo formato': ['ancho', 'largo'] };
 
 /** Hoja Codigos: columnas fijas + una por cada pregunta del PMO. */
 const ENC_CODIGOS_BASE = ['Solicitud', 'Código', 'Material', 'Tipo Material', 'Subfamilia', 'Empaquetados'];
@@ -458,6 +508,7 @@ function crearSolicitud(datos) {
 
     registrarRespuestasPmo_(numero, respuestas, archivo.getUrl(), ahora);
     registrarCodigos_(numero, v.codigos);
+    if (v.tipoSolicitud === 'Nuevo formato') registrarFormatos_(numero, v.codigos, ahora);
     registrarHistorial_(numero, 'Solicitud', 'Creada',
       v.tipoSolicitud + (v.origen ? ' (desde ' + v.origen + ')' : '') + ' · Proyecto: ' + proyecto + ' · ' +
       v.codigos.length + ' código(s) · Destino: ' + v.destino +
@@ -499,7 +550,9 @@ function validarDatos_(datos) {
   if (!lista.length) throw new Error('Agrega al menos un código a la solicitud.');
   if (lista.length > MAX_CODIGOS) throw new Error('Una solicitud admite hasta ' + MAX_CODIGOS + ' códigos.');
   const destinos = v.destino.split(' y ');
-  v.codigos = lista.map(function (c, i) { return validarCodigo_(c, i + 1, destinos, LIBRES_POR_TIPO[v.tipoSolicitud] || []); });
+  v.codigos = lista.map(function (c, i) {
+    return validarCodigo_(c, i + 1, destinos, LIBRES_POR_TIPO[v.tipoSolicitud] || [], v.tipoSolicitud);
+  });
   v.mat = validarMaterial_(v.codigos[0].material, v.codigos[0].tipo, v.codigos[0].subfamilia);
   // Respuestas generales del PMO (destino y embalaje especial)
   v.respuestas = conDestino_([], v.destino, v.embalaje);
@@ -507,7 +560,7 @@ function validarDatos_(datos) {
 }
 
 /** Valida un código: material contra Reglas y preguntas del PMO. Devuelve el código guardable. */
-function validarCodigo_(c, n, destinos, libres) {
+function validarCodigo_(c, n, destinos, libres, tipoSolicitud) {
   c = c || {};
   const etiqueta = 'Código ' + n;
   let mat;
@@ -527,7 +580,7 @@ function validarCodigo_(c, n, destinos, libres) {
   }
   entrada.tipoProductoPmo = tipoProductoDe_(mat, entrada.acabado);
   const valores = {};
-  validarRespuestas_(PREGUNTAS_PMO, entrada, etiqueta, { desnudo: mat.g === 'C', libres: libres || [] })
+  validarRespuestas_(PREGUNTAS_PMO, entrada, etiqueta, { desnudo: mat.g === 'C', libres: libres || [], tipoSolicitud: tipoSolicitud })
     .forEach(function (r) { valores[r.id] = r.respuesta; });
   return {
     item: n, material: mat.d, tipo: mat.t, subfamilia: mat.s, valores: valores,
@@ -545,6 +598,9 @@ function validarEmpaquetados_(lista, destinos, etiqueta) {
   }).filter(function (e) { return e.empaquetado || e.piezas; }).map(function (e) {
     if (destinos.indexOf(e.destino) < 0) throw new Error(etiqueta + ': el empaquetado debe indicar un destino de la solicitud (' + destinos.join(' / ') + ').');
     if (CATALOGOS.empaquetado.indexOf(e.empaquetado) < 0) throw new Error(etiqueta + ': elige el empaquetado (' + e.destino + ') del catálogo.');
+    if (e.empaquetado.charAt(0) !== (e.destino === 'Exportación' ? 'E' : 'N')) {
+      throw new Error(etiqueta + ': el empaquetado ' + e.empaquetado + ' no es de ' + e.destino + '.');
+    }
     const n = Number(String(e.piezas).replace(',', '.'));
     if (!(n > 0) || Math.floor(n) !== n) throw new Error(etiqueta + ': la cantidad de piezas (' + e.destino + ') debe ser un número entero mayor que 0.');
     e.piezas = String(n);
@@ -653,6 +709,7 @@ function editarSolicitud(numero, datos) {
 
     registrarRespuestasPmo_(numero, v.respuestas, archivo.getUrl(), ahora);
     registrarCodigos_(numero, v.codigos);
+    if (v.tipoSolicitud === 'Nuevo formato') registrarFormatos_(numero, v.codigos, ahora);
     registrarHistorial_(numero, 'PMO', 'Editada',
       (cambios.length ? cambios.join(' · ') : 'Sin cambios') +
       (destino ? ' · Vuelve a ' + destino.nombre : ''), usuario, ahora);
@@ -1144,6 +1201,9 @@ function validarMaterial_(material, tipo, subfamilia) {
 function validarRespuestas_(preguntas, entrada, etiqueta, ctx) {
   ctx = ctx || {};
   return preguntas.map(function (p) {
+    if (p.soloTipo && ctx.tipoSolicitud !== p.soloTipo) {
+      return { id: p.id, pregunta: p.texto, respuesta: '', seccion: p.seccion };
+    }
     if (p.soloRecubiertos && ctx.desnudo) {
       return { id: p.id, pregunta: p.texto, respuesta: 'N/A', seccion: p.seccion };
     }
@@ -1157,7 +1217,7 @@ function validarRespuestas_(preguntas, entrada, etiqueta, ctx) {
     }
     if (valor && (ctx.libres || []).indexOf(p.id) >= 0) {
       // Nuevo diseño / nuevo formato: valor libre (las medidas deben ser números)
-      if (['espesor', 'ancho', 'largo'].indexOf(p.id) >= 0 && !(Number(valor.replace(',', '.').replace(/\s*mm$/i, '')) > 0)) {
+      if (['ancho', 'largo'].indexOf(p.id) >= 0 && !(Number(valor.replace(',', '.').replace(/\s*mm$/i, '')) > 0)) {
         throw new Error(etiqueta + ': "' + p.texto + '" debe ser una medida en mm mayor que 0.');
       }
       return { id: p.id, pregunta: p.texto, respuesta: valor, seccion: p.seccion };
@@ -2052,6 +2112,7 @@ function configurarHojas() {
   hoja_(CONFIG.HOJAS.ADJUNTOS, ENC_ADJUNTOS);
   hoja_(CONFIG.HOJAS.CODIGOS, ENC_CODIGOS_BASE);
   hoja_(CONFIG.HOJAS.TAREAS, ENC_TAREAS);
+  hoja_(CONFIG.HOJAS.FORMATOS, ENC_FORMATOS);
   DriveApp.getFolderById(CONFIG.CARPETA_FACTIBILIDAD_ID).getName();
   return 'Hojas listas. Materiales en catálogo: ' + refrescarCatalogo();
 }
