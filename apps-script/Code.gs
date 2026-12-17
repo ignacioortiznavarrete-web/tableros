@@ -174,7 +174,10 @@ function opcionesDe_(p) {
   return base;
 }
 
-const ENC_FORMATOS = ['Solicitud', 'Código', 'Ancho (mm)', 'Largo (mm)', 'Formato (hoja)', 'Fecha', 'Estado'];
+// Las columnas C y D (Ancho, Largo) alimentan el catálogo; el resto son los datos del formato.
+const ENC_FORMATOS = ['Solicitud', 'Código', 'Ancho (mm)', 'Largo (mm)', 'Formato (hoja)', 'Fecha', 'Estado',
+  'Proyecto', 'Solicitante', 'Material', 'Tipo Material', 'Subfamilia', 'Espesor (mm)', 'Familia', 'Sustrato', 'Acabado',
+  'Diseño', 'Destino', 'Empaquetados'];
 let _formatos = null;
 
 /** Medidas registradas en "Formatos nuevos": { ancho: [...], largo: [...] } (se lee una vez por ejecución). */
@@ -191,22 +194,21 @@ function formatosNuevos_() {
   return _formatos;
 }
 
-/** Registra los formatos (ancho x largo, uno por hoja) de una solicitud de nuevo formato. */
-function registrarFormatos_(numero, codigos, fecha) {
+/** Registra los formatos (una fila por código: ancho x largo de la hoja y sus datos) de una solicitud de nuevo formato. */
+function registrarFormatos_(numero, codigos, fecha, v) {
   const sh = hoja_(CONFIG.HOJAS.FORMATOS, ENC_FORMATOS);
   const n = sh.getLastRow() - 1;
   if (n > 0) {
     const col = sh.getRange(2, 1, n, 1).getValues();
     for (let i = col.length - 1; i >= 0; i--) if (String(col[i][0]).trim() === String(numero)) sh.deleteRow(i + 2);
   }
-  const vistos = {};
-  const filas = codigos.filter(function (c) {
-    const k = c.valores.ancho + 'x' + c.valores.largo;
-    if (vistos[k]) return false;
-    vistos[k] = true;
-    return true;
-  }).map(function (c) {
-    return [numero, c.item, c.valores.ancho, c.valores.largo, c.valores.ancho + ' x ' + c.valores.largo, fecha, 'Solicitado'];
+  v = v || {};
+  const filas = codigos.map(function (c) {
+    const x = c.valores;
+    return [numero, c.item, x.ancho, x.largo, x.ancho + ' x ' + x.largo, fecha, 'Solicitado',
+      seguro_(v.proyecto || ''), seguro_(v.solicitante || ''), seguro_(c.material), c.tipo, c.subfamilia, x.espesor || '',
+      x.familia || '', x.sustrato || '', x.acabado || '', x.diseno || '', v.destino || '',
+      textoEmpaquetados_(c.empaquetados).replace(/\n/g, '; ')];
   });
   if (filas.length) sh.getRange(sh.getLastRow() + 1, 1, filas.length, ENC_FORMATOS.length).setValues(filas);
   _formatos = null;
@@ -508,7 +510,7 @@ function crearSolicitud(datos) {
 
     registrarRespuestasPmo_(numero, respuestas, archivo.getUrl(), ahora);
     registrarCodigos_(numero, v.codigos);
-    if (v.tipoSolicitud === 'Nuevo formato') registrarFormatos_(numero, v.codigos, ahora);
+    if (v.tipoSolicitud === 'Nuevo formato') registrarFormatos_(numero, v.codigos, ahora, v);
     registrarHistorial_(numero, 'Solicitud', 'Creada',
       v.tipoSolicitud + (v.origen ? ' (desde ' + v.origen + ')' : '') + ' · Proyecto: ' + proyecto + ' · ' +
       v.codigos.length + ' código(s) · Destino: ' + v.destino +
@@ -709,7 +711,7 @@ function editarSolicitud(numero, datos) {
 
     registrarRespuestasPmo_(numero, v.respuestas, archivo.getUrl(), ahora);
     registrarCodigos_(numero, v.codigos);
-    if (v.tipoSolicitud === 'Nuevo formato') registrarFormatos_(numero, v.codigos, ahora);
+    if (v.tipoSolicitud === 'Nuevo formato') registrarFormatos_(numero, v.codigos, ahora, v);
     registrarHistorial_(numero, 'PMO', 'Editada',
       (cambios.length ? cambios.join(' · ') : 'Sin cambios') +
       (destino ? ' · Vuelve a ' + destino.nombre : ''), usuario, ahora);
