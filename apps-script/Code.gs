@@ -705,6 +705,7 @@ function editarSolicitud(numero, datos) {
     } else if (pasoActual !== 'PMO' && pasoActual !== 'PMO_VALIDACION') {
       destino = paso_('PMO');
       r[COL_SOL.ESTADO_PMO - 1] = estadoInicial_(etapa_('PMO'));
+      r[COL_SOL.COMENTARIO_PMO - 1] = '';   // el motivo anterior (ej. cancelación) no se arrastra
       r[COL_SOL.ETAPA - 1] = 'PMO';
       r[COL_SOL.ESTADO - 1] = 'En PMO · editada por PMO';
       ETAPAS.forEach(function (e) {
