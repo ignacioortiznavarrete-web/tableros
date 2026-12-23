@@ -355,12 +355,7 @@
       '<div class="section-title">Datos generales</div>' +
       (pre && sol.origen ? '<div class="notice" style="margin-bottom:12px">Nueva solicitud abierta desde <b>' + esc(sol.origen) + '</b>.</div>' : '') +
       '<div class="fields">' +
-        '<div class="field full"><label>Tipo de solicitud <span class="req">*</span></label>' +
-          '<div class="seg" data-tipo-sol>' + d.tiposSolicitud.map(function (t) {
-            return '<label class="seg-op"><input type="radio" name="tipoSolicitud" value="' + esc(t) + '"' + (t === tipoSol ? ' checked' : '') + '>' +
-              '<span>' + esc(t) + '</span></label>';
-          }).join('') + '</div>' +
-          '<span class="hint" data-tipo-hint></span></div>' +
+        '<input type="radio" name="tipoSolicitud" value="' + esc(tipoSol) + '" checked hidden>' +
         '<div class="field"><label>Nombre del proyecto <span class="req">*</span></label>' +
           '<input class="input" name="proyecto" placeholder="Ej. Línea Melamina Norte"' + v(pre && sol.proyecto) + '></div>' +
         '<div class="field"><label>Solicitante <span class="req">*</span></label>' +
@@ -378,6 +373,10 @@
           '<span class="hint">Marca una o ambas opciones.</span></div>' +
         '<div class="field"><label>¿Requiere embalaje especial? <span class="req">*</span></label>' +
           '<select class="select" name="embalaje">' + opcionesSiNo(pre ? sol.embalaje : '') + '</select></div>' +
+        '<div class="field full" data-emb-detalle' + (pre && sol.embalaje === 'Sí' ? '' : ' hidden') + '>' +
+          '<label>Detalle del embalaje especial <span class="req">*</span></label>' +
+          '<textarea class="textarea" name="embalajeDetalle" placeholder="Qué embalaje se necesita: materiales, protecciones, rotulado, etc.">' +
+            esc(pre ? sol.embalajeDetalle || '' : '') + '</textarea></div>' +
         '<div class="route" data-ruta></div>' +
       '</div>' +
 
@@ -419,31 +418,36 @@
         '<div class="field full" data-desnudo hidden><span class="hint">Material desnudo: no lleva Diseño ni Textura.</span></div>' +
       '</div>' +
       preguntasHtml(APP.data.preguntasPmo, c ? c.valores : {}, { sinTitulo: true }) +
+      // Empaquetado: un bloque por cada destino elegido en la solicitud (se arma solo)
       '<div class="emp-box">' +
-        '<div class="emp-title">Empaquetado y cantidad de piezas <span class="hint">· uno o más por destino</span></div>' +
-        '<div class="emp-rows" data-emps>' + ((c && c.empaquetados) || []).map(empaquetadoHtml).join('') + '</div>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-agregar-emp>＋ Agregar empaquetado</button>' +
+        '<div class="emp-title">Empaquetado y cantidad de piezas <span class="hint">· según el destino elegido</span></div>' +
+        '<div data-emps data-previos="' + esc(JSON.stringify((c && c.empaquetados) || [])) + '"></div>' +
       '</div>' +
       // Acciones del código, al pie
       '<div class="codigo-pie">' +
         '<button type="button" class="btn btn-ghost btn-sm" data-duplicar title="Duplicar este código (queda al final)">⧉ Duplicar</button>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-nueva-sol="Nuevo diseño" title="Solicitar un nuevo diseño para este código">＋ Nuevo diseño</button>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-nueva-sol="Nuevo formato" title="Solicitar un nuevo formato (ancho x largo) para este código">＋ Nuevo formato</button>' +
         '<button type="button" class="btn btn-ghost btn-sm btn-quitar" data-quitar title="Quitar este código">✕ Quitar</button>' +
       '</div>' +
     '</div>';
   }
 
-  /** Fila de empaquetado: destino + empaquetado (catálogo) + cantidad de piezas. */
+  /** Fila de empaquetado (el destino lo da el bloque): empaquetado del catálogo + cantidad de piezas. */
   function empaquetadoHtml(e) {
     e = e || {};
-    return '<div class="emp-row" data-emp>' +
-      '<select class="select" data-emp-destino>' + APP.data.destinos.map(function (d) {
-        return '<option' + (e.destino === d ? ' selected' : '') + '>' + esc(d) + '</option>';
-      }).join('') + '</select>' +
-      '<select class="select" data-emp-tipo>' + opcionesEmpaquetado(e.destino || APP.data.destinos[0], e.empaquetado) + '</select>' +
+    return '<div class="emp-row" data-emp data-destino="' + esc(e.destino) + '">' +
+      '<select class="select" data-emp-tipo>' + opcionesEmpaquetado(e.destino, e.empaquetado) + '</select>' +
       '<input class="input" type="number" min="1" step="1" placeholder="Piezas" data-emp-piezas value="' + esc(e.piezas || '') + '">' +
       '<button type="button" class="btn btn-ghost btn-sm" data-quitar-emp aria-label="Quitar empaquetado">✕</button>' +
+    '</div>';
+  }
+
+  /** Bloque de un destino: sus filas de empaquetado y el botón para agregar otra. */
+  function grupoEmpaquetadoHtml(destino, filas) {
+    return '<div class="emp-grupo" data-emp-grupo="' + esc(destino) + '">' +
+      '<div class="emp-grupo-tit"><span class="tag' + (destino === 'Exportación' ? ' warn' : '') + '">' + esc(destino) + '</span></div>' +
+      '<div class="emp-rows" data-emp-filas>' + (filas.length ? filas : [{ destino: destino }]).map(empaquetadoHtml).join('') + '</div>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-agregar-emp="' + esc(destino) + '">＋ Otro empaquetado ' +
+        (destino === 'Exportación' ? 'de exportación' : 'nacional') + '</button>' +
     '</div>';
   }
 
@@ -456,19 +460,37 @@
     }).map(function (o) { return '<option' + (o === actual ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('');
   }
 
-  /** Asegura una fila de empaquetado por cada destino elegido en la solicitud. */
+  /**
+   * Arma el empaquetado de cada código según el destino de la solicitud:
+   * Nacional → sólo bloque Nacional; Exportación → sólo Exportación; ambos → los dos bloques.
+   */
   function sincronizarEmpaquetados(form) {
     const destinos = destinosMarcados(form);
     form.querySelectorAll('[data-codigo]').forEach(function (card) {
       const caja = card.querySelector('[data-emps]');
-      // quita las filas vacías de destinos que ya no están marcados
-      caja.querySelectorAll('[data-emp]').forEach(function (row) {
-        const vacia = !row.querySelector('[data-emp-tipo]').value && !row.querySelector('[data-emp-piezas]').value;
-        if (vacia && destinos.indexOf(row.querySelector('[data-emp-destino]').value) < 0) row.remove();
+      let previos = [];
+      if (caja.dataset.previos) {   // empaquetados guardados (edición o duplicado)
+        try { previos = JSON.parse(caja.dataset.previos); } catch (e) { previos = []; }
+        delete caja.dataset.previos;
+      }
+      if (!destinos.length) {
+        caja.innerHTML = '<p class="hint">Elige el destino del producto para indicar el empaquetado.</p>';
+        return;
+      }
+      const aviso = caja.querySelector(':scope > p.hint');
+      if (aviso) aviso.remove();
+      // quita los bloques de destinos que ya no están elegidos
+      caja.querySelectorAll('[data-emp-grupo]').forEach(function (g) {
+        if (destinos.indexOf(g.dataset.empGrupo) < 0) g.remove();
       });
-      destinos.forEach(function (d) {
-        const hay = Array.prototype.some.call(caja.querySelectorAll('[data-emp-destino]'), function (x) { return x.value === d; });
-        if (!hay) caja.insertAdjacentHTML('beforeend', empaquetadoHtml({ destino: d }));
+      // agrega, en orden, los bloques de los destinos elegidos
+      APP.data.destinos.filter(function (d) { return destinos.indexOf(d) >= 0; }).forEach(function (d) {
+        if (caja.querySelector('[data-emp-grupo="' + d + '"]')) return;
+        const html = grupoEmpaquetadoHtml(d, previos.filter(function (e) { return e.destino === d; }));
+        const despues = Array.prototype.filter.call(caja.querySelectorAll('[data-emp-grupo]'), function (g) {
+          return APP.data.destinos.indexOf(g.dataset.empGrupo) > APP.data.destinos.indexOf(d);
+        })[0];
+        if (despues) despues.insertAdjacentHTML('beforebegin', html); else caja.insertAdjacentHTML('beforeend', html);
       });
     });
   }
@@ -595,7 +617,7 @@
     c.empaquetados = [];
     card.querySelectorAll('[data-emp]').forEach(function (row) {
       const e = {
-        destino: row.querySelector('[data-emp-destino]').value,
+        destino: row.dataset.destino,
         empaquetado: row.querySelector('[data-emp-tipo]').value,
         piezas: row.querySelector('[data-emp-piezas]').value.trim()
       };
@@ -629,6 +651,7 @@
     if (despuesDe) despuesDe.after(card); else caja.appendChild(card);
     initCodigo(card, valores || null);
     renumerarCodigos(form);
+    sincronizarEmpaquetados(form);
     aplicarTipo(form);
     card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     const foco = valores && valores.tipoFijo ? card.querySelector('[name=f_diseno]') || card.querySelector('[name=material]')
@@ -643,13 +666,10 @@
     renumerarCodigos(form);
 
     form.addEventListener('click', function (ev) {
-      if (ev.target.closest('[data-agregar-codigo]')) { agregarCodigo(form); sincronizarEmpaquetados(form); aplicarTipo(form); return; }
-      const ns = ev.target.closest('[data-nueva-sol]');
-      if (ns) { abrirVentanaNueva(form, ns.closest('[data-codigo]'), ns.dataset.nuevaSol); return; }
+      if (ev.target.closest('[data-agregar-codigo]')) { agregarCodigo(form); return; }
       const addEmp = ev.target.closest('[data-agregar-emp]');
       if (addEmp) {
-        const usados = destinosMarcados(form);
-        addEmp.previousElementSibling.insertAdjacentHTML('beforeend', empaquetadoHtml({ destino: usados[0] || APP.data.destinos[0] }));
+        addEmp.previousElementSibling.insertAdjacentHTML('beforeend', empaquetadoHtml({ destino: addEmp.dataset.agregarEmp }));
         return;
       }
       const qEmp = ev.target.closest('[data-quitar-emp]');
@@ -679,26 +699,15 @@
     form.querySelectorAll('input[name=destino]').forEach(function (c) {
       c.addEventListener('change', function () { onRuta(); sincronizarEmpaquetados(form); });
     });
-    // al cambiar el destino de una fila de empaquetado, filtra el catálogo
-    form.addEventListener('change', function (ev) {
-      const d = ev.target.closest('[data-emp-destino]');
-      if (!d) return;
-      const sel = d.closest('[data-emp]').querySelector('[data-emp-tipo]');
-      sel.innerHTML = opcionesEmpaquetado(d.value, sel.value);
-    });
     onRuta();
     sincronizarEmpaquetados(form);
-    form.querySelectorAll('input[name=tipoSolicitud]').forEach(function (r) {
-      r.addEventListener('change', function () {
-        // En una solicitud nueva, "Nuevo diseño" / "Nuevo formato" abren su ventana (sobre el código 1)
-        if (!form.dataset.num && r.value !== APP.data.tiposSolicitud[0]) {
-          form.querySelector('input[name=tipoSolicitud][value="' + APP.data.tiposSolicitud[0] + '"]').checked = true;
-          abrirVentanaNueva(form, form.querySelector('[data-codigo]'), r.value);
-          return;
-        }
-        aplicarTipo(form);
-      });
-    });
+    // Embalaje especial = Sí: se abre el detalle
+    function onEmbalaje() {
+      const det = form.querySelector('[data-emb-detalle]');
+      det.hidden = form.elements.embalaje.value !== 'Sí';
+      if (!det.hidden && document.activeElement === form.elements.embalaje) form.elements.embalajeDetalle.focus();
+    }
+    form.elements.embalaje.addEventListener('change', onEmbalaje);
     aplicarTipo(form);
     form.addEventListener('reset', function () {
       setTimeout(function () {
@@ -709,6 +718,7 @@
         renumerarCodigos(form);
         sincronizarEmpaquetados(form);
         aplicarTipo(form);
+        onEmbalaje();
         limpiarArchivos(form);
       }, 0);
     });
@@ -750,120 +760,6 @@
       tipo === 'Nuevo formato' ? 'Ancho y Largo de la hoja son medidas nuevas en mm; quedan registradas en "Formatos nuevos".' : '';
   }
 
-  /**
-   * Ventana de Nuevo diseño / Nuevo formato: pide SÓLO esos datos y crea una solicitud nueva aparte.
-   *  - Nuevo formato: Ancho y Largo de cada hoja (una o más hojas; cada una queda en "Formatos nuevos").
-   *  - Nuevo diseño: nombre del diseño, Línea MKT y Marca.
-   * El resto (material, espesor, acabado, empaquetado…) se toma del código desde donde se abre.
-   */
-  function abrirVentanaNueva(form, card, tipo) {
-    const n = Array.prototype.indexOf.call(form.querySelectorAll('[data-codigo]'), card) + 1;
-    const esFormato = tipo === 'Nuevo formato';
-    // El código y los datos generales deben estar completos (salvo lo que pide la ventana)
-    const faltan = [];
-    const ignorar = esFormato ? /Ancho|Largo/ : /Diseño|Línea MKT|Marca \(nuevo/;
-    function marcar(control, etiqueta) {
-      if (ignorar.test(etiqueta)) return;
-      control.classList.add('invalid'); faltan.push(etiqueta);
-    }
-    form.querySelectorAll('.invalid').forEach(function (x) { x.classList.remove('invalid'); });
-    if (!form.elements.proyecto.value.trim()) marcar(form.elements.proyecto, 'Proyecto');
-    if (!form.elements.solicitante.value.trim()) marcar(form.elements.solicitante, 'Solicitante');
-    if (!form.elements.embalaje.value) marcar(form.elements.embalaje, '¿Requiere embalaje especial?');
-    if (!destinosMarcados(form).length) marcar(form.querySelector('[data-multi-txt]'), 'Destino del producto');
-    const c = datosCodigo(card, n, marcar);
-    if (!esFormato && card.dataset.desnudo === '1') {
-      toast('El código ' + n + ' es un material desnudo: no lleva diseño.', 'bad');
-      return;
-    }
-    if (faltan.length) {
-      toast('Para pedir un ' + tipo.toLowerCase() + ', completa primero: ' + faltan.slice(0, 5).join(', ') +
-        (faltan.length > 5 ? '…' : ''), 'bad');
-      const primero = form.querySelector('.invalid');
-      if (primero) primero.focus();
-      return;
-    }
-
-    const lineas = (APP.data.preguntasPmo.filter(function (p) { return p.id === 'lineaMkt'; })[0] || {}).opciones || [];
-    const marcas = (APP.data.preguntasPmo.filter(function (p) { return p.id === 'marcaDiseno'; })[0] || {}).opciones || [];
-    function filaHoja() {
-      return '<div class="hoja-row" data-hoja>' +
-        '<input class="input" type="number" min="1" step="any" placeholder="Ancho (mm)" data-ancho>' +
-        '<span class="hoja-x">×</span>' +
-        '<input class="input" type="number" min="1" step="any" placeholder="Largo (mm)" data-largo>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-quitar-hoja aria-label="Quitar hoja">✕</button></div>';
-    }
-    let v = document.getElementById('ventana');
-    if (!v) { v = document.createElement('div'); v.id = 'ventana'; v.className = 'modal-back ventana'; document.body.appendChild(v); }
-    v.innerHTML = '<div class="modal mini" role="dialog" aria-modal="true">' +
-      '<div class="modal-head"><div><div class="req-num">Solicitud nueva · desde Código ' + n + '</div><h3>' + esc(tipo) + '</h3>' +
-        '<div class="hint">' + esc(c.material + ' · ' + c.tipo + ' · ' + c.subfamilia) + '</div></div>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-cerrar-ventana aria-label="Cerrar">✕</button></div>' +
-      '<form class="card-body" id="form-ventana" novalidate>' +
-        (esFormato ?
-          '<p class="hint" style="margin-top:0">Ingresa el <b>ancho y largo de cada hoja</b>. Cada formato queda registrado en la hoja <b>Formatos nuevos</b>.</p>' +
-          '<div class="hojas" data-hojas>' + filaHoja() + '</div>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-otra-hoja>＋ Otra hoja</button>'
-        : '<div class="fields">' +
-            '<div class="field full"><label>Nombre del diseño <span class="req">*</span></label><input class="input" name="nombre" placeholder="Ej. Roble Andino"></div>' +
-            '<div class="field"><label>Línea MKT <span class="req">*</span></label><select class="select" name="linea"><option value="">Selecciona…</option>' +
-              lineas.map(function (o) { return '<option>' + esc(o) + '</option>'; }).join('') + '</select></div>' +
-            '<div class="field"><label>Marca <span class="req">*</span></label><select class="select" name="marca"><option value="">Selecciona…</option>' +
-              marcas.map(function (o) { return '<option>' + esc(o) + '</option>'; }).join('') + '</select></div>' +
-          '</div>') +
-        '<div class="actions"><button type="button" class="btn btn-ghost" data-cerrar-ventana>Cancelar</button>' +
-          '<button type="submit" class="btn btn-primary">Crear solicitud de ' + esc(tipo.toLowerCase()) + '</button></div>' +
-      '</form></div>';
-    v.hidden = false;
-    const fv = document.getElementById('form-ventana');
-    const primero = fv.querySelector('input');
-    if (primero) primero.focus();
-    v.onclick = function (ev) {
-      if (ev.target === v || ev.target.closest('[data-cerrar-ventana]')) { v.hidden = true; return; }
-      if (ev.target.closest('[data-otra-hoja]')) { fv.querySelector('[data-hojas]').insertAdjacentHTML('beforeend', filaHoja()); return; }
-      const q = ev.target.closest('[data-quitar-hoja]');
-      if (q && fv.querySelectorAll('[data-hoja]').length > 1) q.closest('[data-hoja]').remove();
-    };
-    fv.addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      fv.querySelectorAll('.invalid').forEach(function (x) { x.classList.remove('invalid'); });
-      let codigos = [];
-      const base = { material: c.material, tipo: c.tipo, subfamilia: c.subfamilia, empaquetados: c.empaquetados };
-      if (esFormato) {
-        let error = false;
-        fv.querySelectorAll('[data-hoja]').forEach(function (h) {
-          const a = h.querySelector('[data-ancho]'), l = h.querySelector('[data-largo]');
-          if (!(Number(a.value) > 0)) { a.classList.add('invalid'); error = true; }
-          if (!(Number(l.value) > 0)) { l.classList.add('invalid'); error = true; }
-          codigos.push(Object.assign({}, base, { respuestas: Object.assign({}, c.respuestas, { ancho: a.value, largo: l.value }) }));
-        });
-        if (error) { toast('Indica ancho y largo (mm) de cada hoja.', 'bad'); return; }
-      } else {
-        const nombre = fv.elements.nombre, linea = fv.elements.linea, marca = fv.elements.marca;
-        [nombre, linea, marca].forEach(function (x) { if (!x.value.trim()) x.classList.add('invalid'); });
-        if (fv.querySelector('.invalid')) { toast('Indica el nombre, la Línea MKT y la Marca del diseño.', 'bad'); return; }
-        codigos = [Object.assign({}, base, { respuestas: Object.assign({}, c.respuestas,
-          { diseno: nombre.value.trim(), lineaMkt: linea.value, marcaDiseno: marca.value }) })];
-      }
-      const datos = {
-        proyecto: form.elements.proyecto.value, solicitante: form.elements.solicitante.value,
-        destino: destinosMarcados(form), embalaje: form.elements.embalaje.value,
-        tipoSolicitud: tipo, origen: form.dataset.num || '', codigos: codigos
-      };
-      const btn = fv.querySelector('[type=submit]');
-      cargando(btn, true, 'Creando…');
-      google.script.run
-        .withSuccessHandler(function (res) {
-          v.hidden = true;
-          APP.data.solicitudes = res.solicitudes;
-          renderFlow();
-          toast('Se creó ' + res.numero + ' (' + tipo + ').', 'ok');
-        })
-        .withFailureHandler(function (err) { cargando(btn, false); errorToast(err); })
-        .crearSolicitud(datos);
-    });
-  }
-
   function enviarSolicitud(ev) {
     ev.preventDefault();
     const form = ev.target;
@@ -874,6 +770,7 @@
       solicitante: el.solicitante.value,
       destino: destinosMarcados(form),
       embalaje: el.embalaje.value,
+      embalajeDetalle: el.embalaje.value === 'Sí' ? el.embalajeDetalle.value.trim() : '',
       tipoSolicitud: tipoSolicitudDe(form),
       origen: form.dataset.origen || '',
       codigos: []
@@ -886,19 +783,15 @@
     if (!datos.proyecto.trim()) marcar(el.proyecto, 'Proyecto');
     if (!datos.solicitante.trim()) marcar(el.solicitante, 'Solicitante');
     if (!datos.embalaje) marcar(el.embalaje, '¿Requiere embalaje especial?');
+    if (datos.embalaje === 'Sí' && !datos.embalajeDetalle) marcar(el.embalajeDetalle, 'Detalle del embalaje especial');
     if (!datos.destino.length) marcar(form.querySelector('[data-multi-txt]'), 'Destino del producto');
     form.querySelectorAll('[data-codigo]').forEach(function (card, i) {
       const c = datosCodigo(card, i + 1, marcar);
       // Si indicó empaquetados y el destino es Nacional y Exportación, debe indicar ambos
-      c.empaquetados.forEach(function (e) {
-        if (datos.destino.indexOf(e.destino) < 0) {
-          marcar(card.querySelector('[data-agregar-emp]'), 'Código ' + (i + 1) + ': empaquetado con destino ' + e.destino + ' no elegido');
-        }
-      });
       if (c.empaquetados.length) {
         datos.destino.forEach(function (d) {
           if (!c.empaquetados.some(function (e) { return e.destino === d; })) {
-            marcar(card.querySelector('[data-agregar-emp]'), 'Código ' + (i + 1) + ': empaquetado y piezas para ' + d);
+            marcar(card.querySelector('[data-emp-grupo="' + d + '"] [data-emp-tipo]'), 'Código ' + (i + 1) + ': empaquetado y piezas para ' + d);
           }
         });
       }
@@ -1133,7 +1026,8 @@
         '<details class="more" open><summary>Solicitud del PMO</summary>' +
           '<div class="kvs"><div class="kv"><span>Solicitante</span><b>' + esc(s.solicitante) + '</b></div>' +
           '<div class="kv"><span>Destino</span><b>' + esc(s.destino) + '</b></div>' +
-          '<div class="kv"><span>¿Requiere embalaje especial?</span><b>' + esc(s.embalaje || '—') + '</b></div></div>' +
+          '<div class="kv"><span>¿Requiere embalaje especial?</span><b>' + esc(s.embalaje || '—') + '</b></div>' +
+          (s.embalajeDetalle ? '<div class="kv"><span>Detalle del embalaje especial</span><b>' + esc(s.embalajeDetalle) + '</b></div>' : '') + '</div>' +
           codigosTablaHtml(s) +
         '</details>' +
         (Object.keys(s.factCodigos).length ? '<div class="notice" style="margin-top:14px">Registrada por ' + esc(s.tydPor) + ' · ' + esc(s.tydFecha) +
@@ -1370,6 +1264,7 @@
         '<div class="kvs"><div class="kv"><span>Tipo de solicitud</span><b>' + esc(s.tipoSolicitud) + '</b></div>' +
           '<div class="kv"><span>Destino</span><b>' + esc(s.destino) + '</b></div>' +
           '<div class="kv"><span>¿Requiere embalaje especial?</span><b>' + esc(s.embalaje || '—') + '</b></div>' +
+          (s.embalajeDetalle ? '<div class="kv"><span>Detalle del embalaje especial</span><b>' + esc(s.embalajeDetalle) + '</b></div>' : '') + 
           '<div class="kv"><span>Solicitante</span><b>' + esc(s.solicitante) + '</b></div></div>' +
         '<div class="section-title">Códigos solicitados (PMO)</div>' + codigosTablaHtml(s) +
         (s.tydRespondida ?
@@ -1550,7 +1445,8 @@
           '<span>' + esc(s.fecha) + '</span>' +
           '<span class="tag">' + esc(s.destino) + '</span>' +
           '<span class="tag ' + (s.tydRespondida ? 'ok' : 'warn') + '">Factibilidad T&D: ' + (s.tydRespondida ? 'respondida' : 'pendiente') + '</span>' +
-          (s.embalaje ? '<span class="tag">Embalaje especial: ' + esc(s.embalaje) + '</span>' : '') +
+          (s.embalaje ? '<span class="tag"' + (s.embalajeDetalle ? ' title="' + esc(s.embalajeDetalle) + '"' : '') + '>Embalaje especial: ' +
+            esc(s.embalaje) + (s.embalajeDetalle ? ' · ' + esc(s.embalajeDetalle.length > 40 ? s.embalajeDetalle.slice(0, 40) + '…' : s.embalajeDetalle) : '') + '</span>' : '') +
           (empaquetadosCompletos(s) ? '<span class="tag ok">Empaquetados completos</span>' :
         '<span class="tag warn">Empaquetado incompleto</span>') +
         '</div></div>' +

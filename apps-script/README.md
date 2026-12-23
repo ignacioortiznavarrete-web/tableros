@@ -84,19 +84,16 @@ Todo se registra en la planilla *Tableros*.
     material (Z1xx = PB, Z8xx = MDP, Z2xx = MDF).
   - Espesor, Ancho, Largo y Diseño se buscan en `Catalogos.gs`.
   - **Desnudos** (GRUPO = C en la columna L de Reglas) no llevan Diseño ni Textura (quedan *N/A*).
-  - **Empaquetados**: cada código puede tener varios, cada uno con destino, empaquetado (catálogo, filtrado
-    por destino) y **cantidad de piezas**. Si el destino es Nacional y Exportación se indican ambos. Son
+  - **Empaquetados** (al final de cada código): se arman solos según el destino elegido — sólo el bloque
+    *Nacional*, sólo *Exportación* o ambos —; en cada bloque se elige el empaquetado (sólo los de ese destino) y la
+    **cantidad de piezas**, y se pueden agregar varios. Si el destino es Nacional y Exportación se indican ambos. Son
     opcionales al crear y obligatorios para *Solicitar creación códigos*. **Nacional sólo admite empaquetados
     nacionales (N…) y Exportación sólo de exportación (E…)** (se completan con *Editar solicitud*,
     que en las dos instancias del PMO no reinicia el flujo).
-- **Nuevo diseño / Nuevo formato**: se piden con los botones al pie de cada código (o eligiendo el tipo en la
-  solicitud). Se **despliega una ventana** que pide sólo lo necesario y crea una **solicitud nueva aparte**; el resto
-  de los datos (material, espesor, acabado, empaquetado…) se toma del código desde donde se abre.
-  - *Nuevo formato*: sólo **Ancho y Largo de cada hoja** (una o más hojas). Cada hoja queda en la hoja
-    **`Formatos nuevos`** (con todos sus datos) y sus medidas pasan al catálogo de Ancho y Largo.
-  - *Nuevo diseño*: sólo **Nombre del diseño**, **Línea MKT** (Ceniza / Cálido) y **Marca** (Diseño / Color / Blanco).
-    *Pendiente (Giovanna)*: bajar/actualizar el catálogo de diseños.
-- **Acciones de cada código** (al pie de la tarjeta): ⧉ Duplicar, ＋ Nuevo diseño, ＋ Nuevo formato y ✕ Quitar.
+- **Acciones de cada código** (al pie de la tarjeta): ⧉ Duplicar y ✕ Quitar. (Las solicitudes de nuevo diseño y nuevo
+  formato se quitaron de la pantalla; el servidor sigue leyendo las que ya existen.)
+- **Embalaje especial**: si se marca *Sí*, se abre el campo **Detalle del embalaje especial** (obligatorio). Se guarda en
+  la columna *Detalle embalaje especial* de `Solicitudes PMO`, en `Respuestas PMO` y en el archivo.
 - **Duplicar un código**: el duplicado queda **al final** y se puede editar todo (diseño/color, medidas,
   empaquetado…) **menos el tipo de material**.
 - **🔎 Ver factibilidad**: en cada tarjeta, para todas las áreas (solicitud del PMO + respuesta de T&D).

@@ -292,14 +292,14 @@ const COL_SOL = {
   NUMERO: 1, MATERIAL: 2, FACTIBILIDAD: 3, GRIFFING: 4, ESTADO: 5, SOLICITANTE: 6,
   PROYECTO: 7, TIPO: 8, SUBFAMILIA: 9, FECHA: 10, ETAPA: 11, ESTADO_PMO: 12,
   COMENTARIO_PMO: 13, CORREO: 14, CARPETA: 15, ACTUALIZADO: 16, EXPORTACION: 17, PRODUCCION: 18, DESTINO: 19,
-  EMBALAJE: 20, CODIGOS: 21, TIPO_SOL: 22, ORIGEN: 23, BRIEFING: 24
+  EMBALAJE: 20, CODIGOS: 21, TIPO_SOL: 22, ORIGEN: 23, BRIEFING: 24, EMBALAJE_DET: 25
 };
 const ENC_SOL = [
   'Numero de solicitud', 'Material', 'Factibilidad', 'Griffing', 'Estado', 'Solicitante',
   'Proyecto', 'Tipo Material', 'Subfamilia', 'Fecha solicitud', 'Etapa actual', 'Estado PMO',
   'Comentario PMO', 'Correo solicitante', 'Carpeta proyecto', 'Última actualización',
   'Exportación', 'Requiere producción', 'Destino', 'Requiere embalaje especial', 'Cantidad de códigos',
-  'Tipo de solicitud', 'Solicitud de origen', 'Briefing'
+  'Tipo de solicitud', 'Solicitud de origen', 'Briefing', 'Detalle embalaje especial'
 ];
 
 /**
@@ -479,7 +479,7 @@ function crearSolicitud(datos) {
       numero: numero, proyecto: proyecto, solicitante: solicitante, correo: usuario,
       fecha: ahora, material: mat, respuestas: respuestasArchivo_(respuestas, null, v.codigos), codigos: v.codigos,
       tipoSolicitud: v.tipoSolicitud, origen: v.origen,
-      exportacion: exportacion, embalaje: v.embalaje, destino: v.destino
+      exportacion: exportacion, embalaje: v.embalaje, embalajeDetalle: v.embalajeDetalle, destino: v.destino
     });
 
     const fila = new Array(ENC_SOL.length).fill('');
@@ -502,6 +502,7 @@ function crearSolicitud(datos) {
     fila[COL_SOL.EXPORTACION - 1] = exportacion;
     fila[COL_SOL.DESTINO - 1] = v.destino;
     fila[COL_SOL.EMBALAJE - 1] = v.embalaje;
+    fila[COL_SOL.EMBALAJE_DET - 1] = seguro_(v.embalajeDetalle);
     fila[COL_SOL.PRODUCCION - 1] = produccion;
     fila[COL_SOL.CODIGOS - 1] = v.codigos.length;
     fila[COL_SOL.TIPO_SOL - 1] = v.tipoSolicitud;
@@ -536,6 +537,7 @@ function validarDatos_(datos) {
     solicitante: limpiar_(datos.solicitante),
     destino: normalizarDestino_(datos.destino),
     embalaje: limpiar_(datos.embalaje),
+    embalajeDetalle: String(datos.embalajeDetalle || '').trim(),
     tipoSolicitud: limpiar_(datos.tipoSolicitud) || TIPOS_SOLICITUD[0],
     origen: limpiar_(datos.origen),
     produccion: ''
@@ -546,6 +548,8 @@ function validarDatos_(datos) {
   if (!v.solicitante) throw new Error('Debes indicar el nombre del solicitante.');
   if (!v.destino) throw new Error('Selecciona el destino del producto (Nacional, Exportación o ambos).');
   if (['Sí', 'No'].indexOf(v.embalaje) < 0) throw new Error('Indica si la solicitud requiere embalaje especial.');
+  if (v.embalaje === 'Sí' && !v.embalajeDetalle) throw new Error('Indica el detalle del embalaje especial que se necesita.');
+  if (v.embalaje !== 'Sí') v.embalajeDetalle = '';
   // Códigos solicitados (compatibilidad: un solo material en la raíz de `datos`)
   const lista = Array.isArray(datos.codigos) && datos.codigos.length ? datos.codigos
     : (datos.material ? [{ material: datos.material, tipo: datos.tipo, subfamilia: datos.subfamilia, respuestas: datos.respuestas }] : []);
@@ -557,7 +561,7 @@ function validarDatos_(datos) {
   });
   v.mat = validarMaterial_(v.codigos[0].material, v.codigos[0].tipo, v.codigos[0].subfamilia);
   // Respuestas generales del PMO (destino y embalaje especial)
-  v.respuestas = conDestino_([], v.destino, v.embalaje);
+  v.respuestas = conDestino_([], v.destino, v.embalaje, v.embalajeDetalle);
   return v;
 }
 
@@ -649,10 +653,12 @@ function editarSolicitud(numero, datos) {
     const antes = {
       Proyecto: r[COL_SOL.PROYECTO - 1], Solicitante: r[COL_SOL.SOLICITANTE - 1],
       'Destino': destinoFila_(r), 'Embalaje especial': r[COL_SOL.EMBALAJE - 1] || '',
+      'Detalle embalaje': r[COL_SOL.EMBALAJE_DET - 1] || '',
       'Tipo de solicitud': r[COL_SOL.TIPO_SOL - 1] || TIPOS_SOLICITUD[0]
     };
     const despues = {
       Proyecto: v.proyecto, Solicitante: v.solicitante, 'Destino': v.destino, 'Embalaje especial': v.embalaje,
+      'Detalle embalaje': v.embalajeDetalle,
       'Tipo de solicitud': v.tipoSolicitud
     };
     const cambios = Object.keys(antes).filter(function (k) { return String(antes[k]) !== String(despues[k]); })
@@ -666,7 +672,7 @@ function editarSolicitud(numero, datos) {
       fecha: r[COL_SOL.FECHA - 1], editado: ahora, material: v.mat, codigos: v.codigos,
       tipoSolicitud: v.tipoSolicitud, origen: r[COL_SOL.ORIGEN - 1] || '',
       respuestas: respuestasArchivo_(v.respuestas, leerFactibilidad_()[numero], v.codigos),
-      exportacion: v.exportacion, embalaje: v.embalaje, destino: v.destino
+      exportacion: v.exportacion, embalaje: v.embalaje, embalajeDetalle: v.embalajeDetalle, destino: v.destino
     });
 
     // Datos de la solicitud
@@ -678,6 +684,7 @@ function editarSolicitud(numero, datos) {
     r[COL_SOL.EXPORTACION - 1] = v.exportacion;
     r[COL_SOL.DESTINO - 1] = v.destino;
     r[COL_SOL.EMBALAJE - 1] = v.embalaje;
+    r[COL_SOL.EMBALAJE_DET - 1] = seguro_(v.embalajeDetalle);
     r[COL_SOL.CODIGOS - 1] = v.codigos.length;
     r[COL_SOL.TIPO_SOL - 1] = v.tipoSolicitud;
     r[COL_SOL.FACTIBILIDAD - 1] = archivo.getUrl();
@@ -1331,18 +1338,19 @@ function matrizPmo_(codigos) {
 }
 
 /** Respuestas del PMO guardadas, en el formato de validarRespuestas_. */
-function respuestasPmoGuardadas_(mapa, destino, embalaje) {
+function respuestasPmoGuardadas_(mapa, destino, embalaje, detalle) {
   mapa = mapa || {};
   return conDestino_(PREGUNTAS_PMO.map(function (p) {
     return { id: p.id, pregunta: p.texto, respuesta: mapa[p.id] || '', seccion: p.seccion };
-  }), destino, embalaje);
+  }), destino, embalaje, detalle);
 }
 
-/** Agrega "Destino" y "Embalaje especial" (se eligen en Datos generales) a las respuestas del PMO. */
-function conDestino_(respuestas, destino, embalaje) {
+/** Agrega "Destino" y "Embalaje especial" (y su detalle) — se eligen en Datos generales — a las respuestas del PMO. */
+function conDestino_(respuestas, destino, embalaje, detalle) {
   return [
     { id: 'destino', pregunta: 'Destino del producto', seccion: S_PMO, respuesta: destino },
-    { id: 'embalajeEspecial', pregunta: '¿Requiere embalaje especial?', seccion: S_PMO, respuesta: embalaje || '' }
+    { id: 'embalajeEspecial', pregunta: '¿Requiere embalaje especial?', seccion: S_PMO, respuesta: embalaje || '' },
+    { id: 'embalajeDetalle', pregunta: 'Detalle del embalaje especial', seccion: S_PMO, respuesta: detalle || '' }
   ].concat(respuestas);
 }
 
@@ -1364,8 +1372,10 @@ function regenerarArchivo_(numero, r) {
     correo: r[COL_SOL.CORREO - 1], fecha: r[COL_SOL.FECHA - 1], material: mat,
     codigos: codigos,
     tipoSolicitud: r[COL_SOL.TIPO_SOL - 1] || TIPOS_SOLICITUD[0], origen: r[COL_SOL.ORIGEN - 1] || '',
-    respuestas: respuestasArchivo_(respuestasPmoGuardadas_(mapa, destinoFila_(r), r[COL_SOL.EMBALAJE - 1]), mapa, codigos),
+    respuestas: respuestasArchivo_(respuestasPmoGuardadas_(mapa, destinoFila_(r), r[COL_SOL.EMBALAJE - 1],
+      r[COL_SOL.EMBALAJE_DET - 1]), mapa, codigos),
     exportacion: r[COL_SOL.EXPORTACION - 1] || 'No', embalaje: r[COL_SOL.EMBALAJE - 1] || '',
+    embalajeDetalle: r[COL_SOL.EMBALAJE_DET - 1] || '',
     destino: destinoFila_(r)
   });
   return mat;
@@ -1634,7 +1644,7 @@ function escribirHoja_(sh, titulo, info, respuestas, matriz) {
     ['Materiales', lista.map(function (c) { return c.item + '. ' + c.material; }).join('\n')],
     ['Tipo de material / Subfamilia', lista.map(function (c) { return c.item + '. ' + c.tipo + ' / ' + c.subfamilia; }).join('\n')],
     ['Destino', info.destino || (esSi_(info.exportacion) ? 'Exportación' : 'Nacional')],
-    ['¿Requiere embalaje especial?', info.embalaje || ''],
+    ['¿Requiere embalaje especial?', (info.embalaje || '') + (info.embalajeDetalle ? ': ' + info.embalajeDetalle : '')],
     ['', ''],
     ['Pregunta', 'Respuesta']
   ];
@@ -1728,6 +1738,7 @@ function listarSolicitudes_() {
         exportacion: flags.exportacion,
         destino: destinoFila_(r),
         embalaje: String(r[COL_SOL.EMBALAJE - 1] || ''),
+        embalajeDetalle: String(r[COL_SOL.EMBALAJE_DET - 1] || ''),
         tipoSolicitud: String(r[COL_SOL.TIPO_SOL - 1] || TIPOS_SOLICITUD[0]),
         origen: String(r[COL_SOL.ORIGEN - 1] || ''),
         briefingUrl: String(r[COL_SOL.BRIEFING - 1] || ''),
