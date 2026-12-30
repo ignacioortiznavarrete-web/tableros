@@ -165,7 +165,7 @@ check('briefing creado (URL en la solicitud)', !!s.briefingUrl);
 const LB=LIBROS.find(l=>/^Briefing /.test(l.nombre));
 check('archivo "Briefing 1 - Proyecto A" (N° correlativo + proyecto)', LB && LB.nombre==='Briefing 1 - Proyecto A', LB&&LB.nombre);
 check('N° de briefing en la solicitud', s.briefingNum==='1', s.briefingNum);
-check('guardado en la carpeta con el nombre del PMO (Jose Ortiz)', MOVIDOS.some(m=>m[0]===LB.id && m[1]==='Jose Ortiz'), JSON.stringify(MOVIDOS));
+check('guardado en Briefing/Jose Ortiz (carpeta Briefing compartida)', MOVIDOS.some(m=>m[0]===LB.id && m[1]==='Jose Ortiz' && m[2]==='1DEHaQKMmbigOfQgMbHaGp6CTjGjc0ymA'), JSON.stringify(MOVIDOS));
 check('pestañas Inicio Requerimiento + Cargar a SAP por tipo de material', LB.hojas.map(h=>h.name).join(',')==='Inicio Requerimiento Z202,Cargar a SAP Z202,Inicio Requerimiento Z201,Cargar a SAP Z201', LB.hojas.map(h=>h.name).join(','));
 const IR=LB.hojas[0], col=t=>ENC_BRIEFING.indexOf(t)+2, v11=t=>IR.celda(11,col(t));
 check('encabezado: NÚMERO BRIEFING = 1 y AUTORIZA CREACIÓN = Jose Ortiz', IR.celda(2,2)==='NÚMERO BRIEFING' && IR.celda(2,7)===1 && IR.celda(2,9)==='Jose Ortiz');

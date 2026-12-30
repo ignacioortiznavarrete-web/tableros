@@ -25,7 +25,7 @@ PMO (análisis) → T&D → Costos → Operaciones Portuarias* → Producción �
   producto, Destino, Empaquetado y piezas). Si el destino es Nacional y Exportación, el briefing sólo lleva lo de
   exportación.
 - **Archivo de briefing** (formato de *1_Briefing_Actualizado_Nov_2026*): al pedir la creación de códigos se crea
-  **`Briefing <N°> - <Proyecto>`** en la carpeta **`<Factibilidad>/<Nombre del PMO>`** (el PMO que pidió la
+  **`Briefing <N°> - <Proyecto>`** en la carpeta **Briefing** (`CONFIG.CARPETA_BRIEFING_ID`), dentro de la subcarpeta **`<Nombre del PMO>`** (el PMO que pidió la
   creación, ej. *Jose Ortiz*). El N° es correlativo y queda en la hoja **`Briefings`** y en la columna *N° Briefing*
   de `Solicitudes PMO`. Por cada tipo de material lleva:
   - **Inicio Requerimiento <tipo>**: NÚMERO BRIEFING y AUTORIZA CREACIÓN arriba, los grupos *Datos de ventas 1 / 2,

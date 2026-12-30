@@ -24,6 +24,8 @@ const CONFIG = {
   SPREADSHEET_ID: '15CthLu7g7xMfp6KNg8veRVQQS0sah7QRbRCpoSEOoLo',
   // Carpeta "Factibilidad"
   CARPETA_FACTIBILIDAD_ID: '1_TUpugpBYRbKoWwu9znBkMCNmc4b9aPG',
+  // Carpeta "Briefing": dentro se crea una carpeta por PMO con sus briefings
+  CARPETA_BRIEFING_ID: '1DEHaQKMmbigOfQgMbHaGp6CTjGjc0ymA',
   // Planilla "Diseños": la columna "Tipo" alimenta la lista de Diseño del PMO
   DISENOS_SPREADSHEET_ID: '184knY_5_zweDarfvDP_uYHh2bQzp9Juv3b1Qcn6cjs4',
   PREFIJO_SOLICITUD: 'SOL-',
@@ -1621,7 +1623,7 @@ function desprotegerArchivo_(url) {
 /* ============================================================================
  *  Briefing (formato "1_Briefing_Actualizado_Nov_2026")
  *  Al pasar a Codificación se crea "Briefing <N°> - <Proyecto>" en la carpeta
- *  <raíz>/<Nombre del PMO>. Una pestaña "Inicio Requerimiento <tipo>" por tipo
+ *  <Briefing>/<Nombre del PMO> (CONFIG.CARPETA_BRIEFING_ID). Una pestaña "Inicio Requerimiento <tipo>" por tipo
  *  de material (una fila por código, columnas B..AM como la planilla) y su
  *  "Cargar a SAP <tipo>" (los mismos datos en claves, una columna por posición).
  *  El N° de briefing es correlativo y queda en la hoja "Briefings".
@@ -1803,7 +1805,7 @@ function escribirCargarSap_(sh, nBriefing, autoriza, g) {
 }
 
 /**
- * Crea el briefing al pasar a Codificación. Carpeta: <raíz>/<Nombre del PMO>. Archivo: "Briefing <N°> - <Proyecto>".
+ * Crea el briefing al pasar a Codificación. Carpeta: <Briefing>/<Nombre del PMO>. Archivo: "Briefing <N°> - <Proyecto>".
  * Devuelve { url, numero } (url vacía si no se pudo crear).
  */
 function crearBriefing_(numero, r, correoPmo) {
@@ -1822,7 +1824,7 @@ function crearBriefing_(numero, r, correoPmo) {
       escribirCargarSap_(libro.insertSheet('Cargar a SAP ' + g.tipo), reg.numero, autoriza, g);
     });
     const archivo = DriveApp.getFileById(libro.getId());
-    const carpeta = obtenerOCrearCarpeta_(DriveApp.getFolderById(CONFIG.CARPETA_FACTIBILIDAD_ID), nombreSeguro_(autoriza));
+    const carpeta = obtenerOCrearCarpeta_(DriveApp.getFolderById(CONFIG.CARPETA_BRIEFING_ID), nombreSeguro_(autoriza));
     archivo.moveTo(carpeta);
     // Si la solicitud ya tenía un briefing (se volvió a pedir la creación), el anterior se envía a la papelera
     const previo = String(r[COL_SOL.BRIEFING - 1] || '').match(/\/d\/([-\w]{10,})/);

@@ -39,7 +39,7 @@ const URL='https://docs.google.com/spreadsheets/d/ABCDEFGHIJKLMNOPQRSTUVWXYZ123/
 global.CARPETAS=[]; global.MOVIDOS=[]; global.PAPELERA=[];
 const folder={getFolders:()=>({hasNext:()=>false}),createFolder:n=>{CARPETAS.push(n);const f=Object.assign({},folder,{nombre:n});return f;},getUrl:()=>'https://drive.google.com/drive/folders/FOLDERID1234567',
   createFile:b=>({getMimeType:()=>b.t,getUrl:()=>'fileurl/'+b.n,getId:()=>'ID'+b.n})};
-global.DriveApp={getFolderById:()=>folder,getFileById:id=>({moveTo(f){MOVIDOS.push([id,f.nombre||'(raíz)'])},getUrl:()=>'https://docs.google.com/spreadsheets/d/'+id+'XXXXXXXXXXXXXXXXXXXX/edit',setTrashed(){PAPELERA.push(id)}})};
+global.DriveApp={getFolderById:id=>Object.assign({},folder,{createFolder:n=>{CARPETAS.push(id+'/'+n);return Object.assign({},folder,{nombre:n,padre:id});}}),getFileById:id=>({moveTo(f){MOVIDOS.push([id,f.nombre||'(raíz)',f.padre||''])},getUrl:()=>'https://docs.google.com/spreadsheets/d/'+id+'XXXXXXXXXXXXXXXXXXXX/edit',setTrashed(){PAPELERA.push(id)}})};
 global.Session={getActiveUser:()=>({getEmail:()=>global.__U})};
 global.LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})};
 global.CacheService={getScriptCache:()=>({get:()=>null,put(){},remove(){}})};
