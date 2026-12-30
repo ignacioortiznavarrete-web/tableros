@@ -92,6 +92,17 @@ Todo se registra en la planilla *Tableros*.
     que en las dos instancias del PMO no reinicia el flujo).
 - **Acciones de cada código** (al pie de la tarjeta): ⧉ Duplicar y ✕ Quitar. (Las solicitudes de nuevo diseño y nuevo
   formato se quitaron de la pantalla; el servidor sigue leyendo las que ya existen.)
+- **Diseño**: la lista sale de la columna **Tipo** de la planilla *Diseños*
+  (`CONFIG.DISENOS_SPREADSHEET_ID`), sin "Desnudo" ni repetidos. Se guarda 10 minutos en caché: después de modificar
+  esa planilla, ejecuta `refrescarCatalogo`. Todos los usuarios deben tener acceso de lectura a esa planilla.
+- **Especificación especial** (por código, opcional): Densidad, Certificación u Otra; si se elige una, se pide el
+  **detalle** (obligatorio). Aparece también en el briefing.
+- **Código existente (hoja `BaseDatos`)**: si un código pedido coincide con una fila de BaseDatos en TpMt, Familia,
+  Subfamilia, Grupo (Crudo/Recubierto), Acabado, Espesor, Formato (ancho x largo), Color-Diseño-Especie y Textura
+  (cuando la fila la tiene), la tarjeta del código muestra **"Este código ya existe"** con el número de material y
+  **no se deja guardar** la solicitud. Los textos se comparan sin mayúsculas, tildes, espacios dobles, letras repetidas
+  ni "s" final ("Melamina 2 Caras" = "Melamina 2 Cara", "Hidrorresistente" = "Hidroresistente",
+  "Lijado/Lijado" = "Lijado"). Origen, Marca, Calidad, Emisión y Centro no se comparan porque la solicitud no los pide.
 - **Embalaje especial**: si se marca *Sí*, se abre el campo **Detalle del embalaje especial** (obligatorio). Se guarda en
   la columna *Detalle embalaje especial* de `Solicitudes PMO`, en `Respuestas PMO` y en el archivo.
 - **Duplicar un código**: el duplicado queda **al final** y se puede editar todo (diseño/color, medidas,
@@ -110,8 +121,8 @@ Todo se registra en la planilla *Tableros*.
 - **Factibilidad técnica (T&D)** — **por código**: cuando el PMO la envía a Factibilidad, T&D la selecciona y usa
   *📝 Responder factibilidad* para contestar la hoja *Planilla factibilidad téc. V1*
   (`PREGUNTAS_FACTIBILIDAD`, secciones Factibilidad técnica y Valor agregado). Puede actualizarla mientras
-  no apruebe, y **no puede aprobar T&D sin haberla respondido**. Sólo son obligatorias las preguntas de
-  **coproducto**; el resto es opcional. Las dependientes (pigmento, aditivo, coproducto) sólo aparecen si la
+  no apruebe, y **no puede aprobar T&D sin haberla respondido**. Son obligatorias las preguntas de
+  **coproducto**, la **Densidad Producto Final** y **¿Requiere Certificaciones?**; el resto es opcional. Las dependientes (pigmento, aditivo, coproducto) sólo aparecen si la
   pregunta madre es *SI*; si no, quedan *N/A*.
 - **Archivo de factibilidad**: un Google Sheet `Factibilidad SOL-XXXX - <Proyecto>` en
   `Carpeta Factibilidad / <Solicitante> / <Proyecto>` con **dos pestañas**: *Solicitud PMO* y

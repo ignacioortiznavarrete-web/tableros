@@ -253,7 +253,7 @@
         seccionActual = p.seccion;
       }
       const dep = p.depende ? ' data-dep="' + esc(p.depende.id) + '" data-dep-valor="' + esc(p.depende.valor) + '"' +
-        (previo(p.depende.id) === p.depende.valor ? '' : ' hidden') : '';
+        (cumpleDepende(p.depende.valor, previo(p.depende.id)) ? '' : ' hidden') : '';
       const actual = previo(p.id);
       let control;
       if (p.tipo === 'derivado') {
@@ -283,13 +283,19 @@
     }).join('') + (seccionActual === null ? '' : '</div>');
   }
 
+  /** '*' = la otra pregunta tiene cualquier respuesta; si no, debe tener ese valor. */
+  function cumpleDepende(esperado, valor) {
+    valor = String(valor || '').trim();
+    return esperado === '*' ? !!valor : valor === esperado;
+  }
+
   /** Muestra u oculta las preguntas dependientes (dentro de `raiz`: formulario o tarjeta de código). */
   function activarDependencias(raiz) {
     function actualizar() {
       raiz.querySelectorAll('[data-dep]').forEach(function (f) {
         const scope = f.closest('[data-codigo]') || raiz;
         const padre = scope.querySelector('[name="f_' + f.dataset.dep + '"]');
-        f.hidden = !padre || padre.value !== f.dataset.depValor;
+        f.hidden = !padre || !cumpleDepende(f.dataset.depValor, padre.value);
       });
     }
     raiz.addEventListener('change', function (ev) {
@@ -415,6 +421,7 @@
         '<div class="field"><label>Subfamilia <span class="req">*</span></label>' +
           '<select class="select" name="subfamilia" disabled><option value="">Primero elige el tipo</option></select></div>' +
         '<div class="match" data-match>✓ <span></span></div>' +
+        '<div class="notice bad existe" data-existe hidden></div>' +
         '<div class="field full" data-desnudo hidden><span class="hint">Material desnudo: no lleva Diseño ni Textura.</span></div>' +
       '</div>' +
       preguntasHtml(APP.data.preguntasPmo, c ? c.valores : {}, { sinTitulo: true }) +
@@ -503,6 +510,13 @@
     const hint = card.querySelector('[data-hint]'), match = card.querySelector('[data-match]');
     const res = card.querySelector('[data-codigo-res]');
     const campo = function (id) { return card.querySelector('[name="f_' + id + '"]'); };
+    // Al cambiar los datos del código, se consulta si ya existe en BaseDatos
+    let tVerif = null;
+    card.addEventListener('change', function () {
+      clearTimeout(tVerif);
+      tVerif = setTimeout(function () { verificarExistente(card); }, 700);
+    });
+    if (c) setTimeout(function () { verificarExistente(card); }, 0);
 
     function filasMaterial() {
       const v = norm(inMat.value);
@@ -627,6 +641,26 @@
       c.empaquetados.push(e);
     });
     return c;
+  }
+
+  /** Muestra en la tarjeta si el código (con estos datos) ya existe en la hoja BaseDatos. */
+  function verificarExistente(card) {
+    const aviso = card.querySelector('[data-existe]');
+    if (!aviso || !card.isConnected) return;
+    const c = datosCodigo(card, 0, null);
+    const r = c.respuestas;
+    if (!c.material || !c.tipo || !c.subfamilia || !r.espesor || !r.ancho || !r.largo) { aviso.hidden = true; return; }
+    const turno = (card._turnoVerif = (card._turnoVerif || 0) + 1);
+    google.script.run
+      .withSuccessHandler(function (lista) {
+        if (turno !== card._turnoVerif) return;   // llegó una respuesta más nueva
+        aviso.hidden = !lista.length;
+        aviso.innerHTML = lista.length ? '⚠ <b>Este código ya existe</b> en BaseDatos: ' + lista.map(function (x) {
+          return '<b>' + esc(x.material) + '</b> · ' + esc(x.texto);
+        }).join(' &nbsp;|&nbsp; ') + '. No se podrá guardar la solicitud con este código.' : '';
+      })
+      .withFailureHandler(function () { if (turno === card._turnoVerif) aviso.hidden = true; })
+      .verificarCodigoExistente({ material: c.material, tipo: c.tipo, subfamilia: c.subfamilia, respuestas: r });
   }
 
   function renumerarCodigos(form) {

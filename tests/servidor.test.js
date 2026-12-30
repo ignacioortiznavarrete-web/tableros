@@ -19,7 +19,7 @@ const U=u=>M.setUser(u);
 const S=n=>getSolicitudes().find(x=>x.numero===n);
 const est=(n,id)=>S(n).etapas.find(e=>e.id===id).estado;
 const pm=x=>Object.assign({espesor:'10,00 MM',ancho:'0017',largo:'0078'},x);
-const mel=(x,emp)=>({material:'MEL MDF 2C',tipo:'Z202',subfamilia:'MLI',respuestas:pm(Object.assign({acabado:'ME2 - Melamina 2 Cara',diseno:'Abedul - AB',textura:'Liso - L'},x)),empaquetados:emp||[]});
+const mel=(x,emp)=>({material:'MEL MDF 2C',tipo:'Z202',subfamilia:'MLI',respuestas:pm(Object.assign({acabado:'ME2 - Melamina 2 Cara',diseno:'Blanco',textura:'Liso - L'},x)),empaquetados:emp||[]});
 const mdf=(x,emp)=>({material:'MDF STD',tipo:'Z201',subfamilia:'MST',respuestas:pm(Object.assign({acabado:'LL - Lijado'},x)),empaquetados:emp||[]});
 const EN=[{destino:'Nacional',empaquetado:'NC / Nacional Cliente',piezas:'40'}], EE=[{destino:'Exportación',empaquetado:'EV / Exportación Vertical',piezas:'20'}];
 const base=x=>Object.assign({proyecto:'Proyecto A',solicitante:'Jose Ortiz',destino:['Nacional','Exportación'],embalaje:'No'},x);
@@ -55,7 +55,7 @@ err('piezas enteras > 0', ()=>crearSolicitud(base({codigos:[mel({},[{destino:'Na
 err('destino del empaquetado no elegido', ()=>crearSolicitud(base({destino:['Nacional'],codigos:[mel({},EE)]})), 'destino de la solicitud');
 
 sec('3. Crear solicitud con 2 códigos (recubierto + desnudo)');
-const r1=crearSolicitud(base({embalaje:'Sí',embalajeDetalle:'Film stretch + esquineros',codigos:[mel({tipoProductoPmo:'Madera'},EN.concat(EE)), mdf({diseno:'Abedul - AB'},EN)]}));
+const r1=crearSolicitud(base({embalaje:'Sí',embalajeDetalle:'Film stretch + esquineros',codigos:[mel({tipoProductoPmo:'Madera'},EN.concat(EE)), mdf({diseno:'Blanco'},EN)]}));
 check('número correlativo SOL-0001', r1.numero==='SOL-0001');
 let s=S('SOL-0001');
 check('etapa inicial PMO / En análisis', s.etapaActual==='PMO' && est('SOL-0001','PMO')==='En análisis');
@@ -99,10 +99,13 @@ U(GI); err('Costos no actúa en T&D', ()=>actualizarEtapa('SOL-0001','COSTOS','E
 sec('7. T&D: factibilidad por código');
 U(TY);
 err('no aprueba sin factibilidad', ()=>actualizarEtapa('SOL-0001','TYD','Aprobado',''), 'código 1, 2');
-err('falta un código', ()=>responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'NO'}}}), 'código 2');
-err('coproducto obligatorio', ()=>responderFactibilidad('SOL-0001',{codigos:{1:{},2:{coproducto:'NO'}}}), 'Coproducto');
-err('coproducto SI exige medidas', ()=>responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'SI'},2:{coproducto:'NO'}}}), 'Medidas Coproducto 1');
-responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'NO',densidad:'700'},2:{coproducto:'SI',coproducto1:'15',destinoCoprod:'Venta'}}});
+err('falta un código', ()=>responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'NO',densidad:'700',certificaciones:'No requiere'}}}), 'código 2');
+err('coproducto obligatorio', ()=>responderFactibilidad('SOL-0001',{codigos:{1:{densidad:'700',certificaciones:'No requiere'},2:{coproducto:'NO'}}}), 'Coproducto');
+err('coproducto SI exige medidas', ()=>responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'SI',densidad:'1',certificaciones:'No requiere'},2:{coproducto:'NO'}}}), 'Medidas Coproducto 1');
+const FOK={coproducto:'NO',densidad:'700',certificaciones:'No requiere'};
+err('densidad obligatoria (T&D)', ()=>responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'NO',certificaciones:'No requiere'},2:FOK}}), 'Densidad');
+err('certificación obligatoria (T&D)', ()=>responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'NO',densidad:'700'},2:FOK}}), 'Certificaciones');
+responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'NO',densidad:'700',certificaciones:'No requiere'},2:{coproducto:'SI',coproducto1:'15',destinoCoprod:'Venta',densidad:'650',certificaciones:'Gestión de Calidad'}}});
 s=S('SOL-0001');
 check('factibilidad guardada por código', s.factCodigos[1].densidad==='700' && s.factCodigos[2].coproducto1==='15');
 check('respondida = todos los códigos', s.tydRespondida===true);
@@ -121,7 +124,7 @@ err('T&D ya no cambia su estado', ()=>actualizarEtapa('SOL-0001','TYD','En revis
 U(J); err('Devuelto exige comentario', ()=>actualizarEtapa('SOL-0001','TYD','Devuelto por PMO',''), 'comentario');
 actualizarEtapa('SOL-0001','TYD','Devuelto por PMO','Revisar densidad');
 check('devuelta a T&D y desbloqueada', est('SOL-0001','TYD')==='Devuelto por PMO' && PROTECCIONES.slice(-1)[0]==='QUITADA');
-U(TY); responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'NO',densidad:'680'},2:{coproducto:'NO'}}});
+U(TY); responderFactibilidad('SOL-0001',{codigos:{1:{coproducto:'NO',densidad:'680',certificaciones:'No requiere'},2:{coproducto:'NO',densidad:'600',certificaciones:'No requiere'}}});
 check('T&D corrige', S('SOL-0001').factCodigos[1].densidad==='680');
 actualizarEtapa('SOL-0001','TYD','Aprobado','');
 U(J); actualizarEtapa('SOL-0001','TYD','Aprobado PMO','');
@@ -197,7 +200,45 @@ const old=S('SOL-0099');
 check('solicitud antigua sin hoja Codigos = 1 código', old && old.codigos.length===1 && old.codigos[0].material==='PLACA');
 check('paso LIBERACION_PMO → PMO validación', old.etapaActual==='PMO_VALIDACION');
 
-sec('14. getInicio (datos para la interfaz)');
+sec('14. Diseños desde la planilla "Diseños"');
+U(J);
+const dis=getInicio().preguntasPmo.find(p=>p.id==='diseno').opciones;
+check('lista = columna Tipo, sin "Desnudo" ni repetidos', JSON.stringify(dis)==='["Blanco","Roble Moro","Azul Pacifico"]', JSON.stringify(dis));
+err('diseño que no está en la planilla', ()=>crearSolicitud(base({codigos:[mel({diseno:'Abedul - AB'})]})), 'no es una opción válida');
+
+sec('15. Especificación especial (PMO)');
+const pe=getInicio().preguntasPmo.find(p=>p.id==='especificacion');
+check('combobox con Densidad / Certificación / Otra', pe && pe.opciones.join(',')==='Densidad,Certificación,Otra');
+err('opción no válida', ()=>crearSolicitud(base({codigos:[mel({especificacion:'Color'})]})), 'no es una opción válida');
+err('si se elige, exige el detalle', ()=>crearSolicitud(base({codigos:[mel({especificacion:'Densidad'})]})), 'Detalle de la especificación');
+const rE=crearSolicitud(base({codigos:[mel({especificacion:'Certificación',especificacionDetalle:'FSC'})]}));
+const cE=S(rE.numero).codigos[0].valores;
+check('se guarda la especificación y su detalle', cE.especificacion==='Certificación' && cE.especificacionDetalle==='FSC');
+const rE2=crearSolicitud(base({codigos:[mel()]}));
+check('es opcional (sin especificación, el detalle queda N/A)', S(rE2.numero).codigos[0].valores.especificacionDetalle==='N/A');
+
+sec('16. Código existente en BaseDatos');
+const bd=M.mkSheet('BaseDatos'); M.sheets.BaseDatos=bd;
+bd.d.splice(0,1,
+ ['Material','Texto breve de material','Ce.','TpMt','Origen de Producto','Familia de Producto','Subfamilia de Producto','Grupo de Producto','Acabado de Producto','Marca de Producto','Espesor de Producto','Formato de Producto','Calidad de Producto','Emisión de Producto','Color-Diseño-Especie Produc','Textura de Producto','Terminación de Producto'],
+ ['78710','MEL MDF Blanco Liso 10X17X78','TCP7','Z202','Chile','MDF','MDF  Liviano','Recubierto','Melamina 2 Caras','Melamina MDF','10,00 mm','0017X0078','Primera','Emisión 1','Blanco','Liso','Mate'],
+ ['78710','MEL MDF Blanco Liso 10X17X78','TCP5','Z202','Chile','MDF','MDF  Liviano','Recubierto','Melamina 2 Caras','Melamina MDF','10,00 mm','0017X0078','Primera','Emisión 1','Blanco','Liso','Mate'],
+ ['31789','MDF STD 10X17X78','TCP5','Z201','Chile','MDF','MDF Standard','Crudo','Lijado/Lijado','Fibrofacil Standard','10,00 mm','0017X0078','Primera','Emisión 1','Desnudo']);
+_baseDatos=null;
+err('melamina igual a una de BaseDatos (Caras/Cara, mm/MM, espacios dobles)', ()=>crearSolicitud(base({codigos:[mel()]})), 'ya existe en BaseDatos: 78710');
+_baseDatos=null;
+err('desnudo igual (Lijado/Lijado = Lijado, color Desnudo)', ()=>crearSolicitud(base({codigos:[mdf()]})), '31789');
+_baseDatos=null;
+err('el error indica el número de código', ()=>crearSolicitud(base({codigos:[mel({diseno:'Roble Moro'}),mel()]})), 'Código 2: el código ya existe');
+_baseDatos=null;
+const nOk=crearSolicitud(base({codigos:[mel({diseno:'Roble Moro'}), mel({textura:'Soft - S'}), mel({espesor:'0,60 MM'}), mel({largo:'0115'}), mel({acabado:'ME1 - Melamina 1 Cara'})]})).numero;
+check('cambia diseño / textura / espesor / largo / acabado → no existe, se guarda', !!S(nOk));
+const ver=verificarCodigoExistente({material:'MEL MDF 2C',tipo:'Z202',subfamilia:'MLI',respuestas:pm({acabado:'ME2 - Melamina 2 Cara',diseno:'Blanco',textura:'Liso - L'})});
+check('verificación en pantalla devuelve el código (una vez aunque esté en 2 centros)', ver.length===1 && ver[0].material==='78710' && ver[0].texto.indexOf('MEL MDF')===0, JSON.stringify(ver));
+check('verificación con datos incompletos no falla', verificarCodigoExistente({material:'MEL MDF 2C'}).length===0);
+M.sheets.BaseDatos=undefined; delete M.sheets.BaseDatos; _baseDatos=null;
+
+sec('17. getInicio (datos para la interfaz)');
 U(J); const ini=getInicio();
 check('roles del PMO', ini.roles.indexOf('PMO')>=0 && ini.roles.indexOf('PMO_VALIDACION')>=0);
 check('flujo de 8 etapas', ini.etapas.map(e=>e.id).join(',')==='PMO,TYD,COSTOS,OP_PORTUARIAS,PRODUCCION,PMO_VALIDACION,CODIFICACION,OPERACIONES', ini.etapas.map(e=>e.id).join(','));

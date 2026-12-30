@@ -24,6 +24,8 @@ const CONFIG = {
   SPREADSHEET_ID: '15CthLu7g7xMfp6KNg8veRVQQS0sah7QRbRCpoSEOoLo',
   // Carpeta "Factibilidad"
   CARPETA_FACTIBILIDAD_ID: '1_TUpugpBYRbKoWwu9znBkMCNmc4b9aPG',
+  // Planilla "Diseños": la columna "Tipo" alimenta la lista de Diseño del PMO
+  DISENOS_SPREADSHEET_ID: '184knY_5_zweDarfvDP_uYHh2bQzp9Juv3b1Qcn6cjs4',
   PREFIJO_SOLICITUD: 'SOL-',
   NOTIFICAR_POR_CORREO: true,
   ZONA_HORARIA: 'America/Santiago',
@@ -37,7 +39,8 @@ const CONFIG = {
     ADJUNTOS: 'Adjuntos',
     CODIGOS: 'Codigos',                   // una fila por código solicitado
     TAREAS: 'Tareas',                     // procesos, tareas, consultas y validaciones con fecha
-    FORMATOS: 'Formatos nuevos'           // ancho x largo de las solicitudes de nuevo formato
+    FORMATOS: 'Formatos nuevos',          // ancho x largo de las solicitudes de nuevo formato
+    BASE_DATOS: 'BaseDatos'               // códigos existentes (si un código pedido coincide, no se deja guardar)
   },
   // Rol Administrador: puede crear, editar y cambiar el estado en TODAS las etapas
   // (útil para probar el flujo completo). Quitar el correo al pasar a producción.
@@ -159,12 +162,18 @@ const PREGUNTAS_PMO = [
   // Tipo de Producto se asigna solo: desnudo (GRUPO C) o según el acabado (ME = Melamínico, PI = Pintado, CH = Enchapados)
   { id: 'tipoProductoPmo', seccion: S_PMO, texto: 'Tipo de Producto', tipo: 'derivado', requerida: true,
     opciones: ['Enchapados', 'Desnudo', 'Madera', 'Melamínico', 'Melamínico/Pigmentado', 'Molduras', 'Pigmentado',
-               'Pintado', 'Pintado/Pigmentado', 'Otro'] }
+               'Pintado', 'Pintado/Pigmentado', 'Otro'] },
+  // Especificación especial (opcional); si se elige una, se pide el detalle
+  { id: 'especificacion',  seccion: S_PMO, texto: 'Especificación especial', tipo: 'select', requerida: false,
+    opciones: ['Densidad', 'Certificación', 'Otra'] },
+  { id: 'especificacionDetalle', seccion: S_PMO, texto: 'Detalle de la especificación especial', tipo: 'textarea',
+    requerida: true, depende: { id: 'especificacion', valor: '*' } }
 ];
 // Los empaquetados (varios por código: destino + empaquetado + cantidad de piezas) se manejan aparte.
 
 /** Opciones de una pregunta: las propias o las de su catálogo. */
 function opcionesDe_(p) {
+  if (p.catalogo === 'diseno' && !p.opciones) return disenos_();
   const base = p.opciones || (p.catalogo ? CATALOGOS[p.catalogo] : null) || [];
   // Ancho y Largo: el catálogo más las medidas de "Formatos nuevos"
   if (p.catalogo === 'ancho' || p.catalogo === 'largo') {
@@ -172,6 +181,35 @@ function opcionesDe_(p) {
     return extra.length ? base.concat(extra) : base;
   }
   return base;
+}
+
+let _disenos = null;
+
+/**
+ * Diseños: columna "Tipo" de la planilla "Diseños" (CONFIG.DISENOS_SPREADSHEET_ID), sin "Desnudo" y sin repetidos.
+ * Se guarda 10 minutos en caché (ejecuta refrescarCatalogo para leerla de nuevo). Si no se puede abrir la planilla,
+ * se usa la lista de Catalogos.gs.
+ */
+function disenos_() {
+  if (_disenos) return _disenos;
+  const cache = CacheService.getScriptCache();
+  const enCache = cache.get('disenos_v1');
+  if (enCache) return (_disenos = JSON.parse(enCache));
+  const lista = [];
+  try {
+    const valores = SpreadsheetApp.openById(CONFIG.DISENOS_SPREADSHEET_ID).getSheets()[0].getDataRange().getValues();
+    const col = (valores[0] || []).map(norm_).indexOf('TIPO');
+    if (col < 0) throw new Error('la planilla Diseños no tiene la columna "Tipo"');
+    valores.slice(1).forEach(function (r) {
+      const t = limpiar_(r[col]);
+      if (t && norm_(t) !== 'DESNUDO' && lista.indexOf(t) < 0) lista.push(t);
+    });
+  } catch (e) {
+    console.warn('No se pudo leer la planilla de Diseños: ' + e.message);
+    return (_disenos = CATALOGOS.diseno.slice());
+  }
+  cache.put('disenos_v1', JSON.stringify(lista), 600);
+  return (_disenos = lista);
 }
 
 // Las columnas C y D (Ancho, Largo) alimentan el catálogo; el resto son los datos del formato.
@@ -249,12 +287,12 @@ const PREGUNTAS_FACTIBILIDAD = [
   { id: 'unidad',         seccion: S_TEC, texto: '¿En qué Unidades de medición?',                tipo: 'select', requerida: false,
     opciones: ['M2', 'M3', 'ML', 'Unidades', 'Kit'] },
   { id: 'tiempoDias',     seccion: S_TEC, texto: 'Tiempo estimado de fabricación en días',       tipo: 'number', requerida: false },
-  { id: 'densidad',       seccion: S_TEC, texto: 'Densidad Producto Final',                      tipo: 'number', requerida: false },
+  { id: 'densidad',       seccion: S_TEC, texto: 'Densidad Producto Final',                      tipo: 'number', requerida: true },
   { id: 'perdidaVA',      seccion: S_TEC, texto: '¿Hay pérdida en etapa de Valor Agregado?',     tipo: 'text',   requerida: false },
   { id: 'perdidaLaminas', seccion: S_TEC, texto: '¿Informa a Costos % de Pérdida Láminas u otro producto?', tipo: 'text', requerida: false },
   { id: 'comentarios',    seccion: S_TEC, texto: 'Comentarios y especificaciones adicionales (ej. Overlay, laca, etc.)', tipo: 'textarea', requerida: false },
   { id: 'embalajeTexto',  seccion: S_TEC, texto: '¿Tiene especificaciones especiales de Embalaje?', tipo: 'textarea', requerida: false },
-  { id: 'certificaciones',seccion: S_TEC, texto: '¿Requiere Certificaciones (especificar)?',     tipo: 'select', requerida: false,
+  { id: 'certificaciones',seccion: S_TEC, texto: '¿Requiere Certificaciones (especificar)?',     tipo: 'select', requerida: true,
     opciones: ['No requiere', 'Gestión de Calidad', 'Medio Ambientales', 'Maderas Bosques'] },
   { id: 'fechaMuestras',  seccion: S_TEC, texto: 'Fecha de entrega de muestras',                 tipo: 'date',   requerida: false },
 
@@ -588,10 +626,139 @@ function validarCodigo_(c, n, destinos, libres, tipoSolicitud) {
   const valores = {};
   validarRespuestas_(PREGUNTAS_PMO, entrada, etiqueta, { desnudo: mat.g === 'C', libres: libres || [], tipoSolicitud: tipoSolicitud })
     .forEach(function (r) { valores[r.id] = r.respuesta; });
+  const existentes = codigosExistentes_(mat, valores);
+  if (existentes.length) {
+    throw new Error(etiqueta + ': el código ya existe en ' + CONFIG.HOJAS.BASE_DATOS + ': ' + existentes.map(function (x) {
+      return x.material + ' (' + x.texto + ')';
+    }).join(', ') + '. No es necesario solicitarlo.');
+  }
   return {
     item: n, material: mat.d, tipo: mat.t, subfamilia: mat.s, valores: valores,
     empaquetados: validarEmpaquetados_(c.empaquetados, destinos, etiqueta)
   };
+}
+
+/* ============================================================================
+ *  Códigos existentes (hoja BaseDatos)
+ *  Un código pedido "ya existe" si en BaseDatos hay una fila que coincide en:
+ *  TpMt, Familia, Subfamilia, Grupo (Crudo/Recubierto), Acabado, Espesor,
+ *  Formato (ancho x largo), Color-Diseño-Especie y, si la fila la tiene, Textura.
+ *  Los textos se comparan sin mayúsculas, tildes, espacios dobles, letras
+ *  repetidas ni "s" final ("Melamina 2 Caras" = "Melamina 2 Cara",
+ *  "Hidrorresistente" = "Hidroresistente"; "Lijado/Lijado" = "Lijado").
+ *  Origen, Marca, Calidad, Emisión y Centro no se comparan: la solicitud no los pide.
+ * ========================================================================== */
+
+let _baseDatos = null;
+
+/** Texto comparable: sin tildes, minúsculas, sin espacios dobles, sin letras repetidas ni "s" final por palabra. */
+function normTxt_(v) {
+  return String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\s+/g, ' ').trim().split(' ').map(function (w) {
+      return w.replace(/(.)\1+/g, '$1').replace(/s$/, '');
+    }).join(' ');
+}
+
+/** "Lijado/Lijado" → "lijado"; "Lijado/Sin Lijar" → "lijado sin lijar". */
+function normAcabado_(v) {
+  const partes = String(v || '').split('/').map(normTxt_).filter(String);
+  return partes.every(function (x) { return x === partes[0]; }) ? (partes[0] || '') : partes.join(' ');
+}
+
+function numero_(v) {
+  const m = String(v == null ? '' : v).replace(',', '.').match(/\d+(\.\d+)?/);
+  return m ? Number(m[0]) : NaN;
+}
+
+/** "ME2 - Melamina 2 Cara" → "Melamina 2 Cara" (despues); "Liso - L" → "Liso" (antes). */
+function parteDe_(v, despues) {
+  const t = String(v || '');
+  const i = t.indexOf(' - ');
+  if (i < 0) return t;
+  return despues ? t.slice(i + 3) : t.slice(0, i);
+}
+
+/** Filas de BaseDatos ya normalizadas (se leen una vez por ejecución). */
+function baseDatos_() {
+  if (_baseDatos) return _baseDatos;
+  _baseDatos = [];
+  const sh = ss_().getSheetByName(CONFIG.HOJAS.BASE_DATOS);
+  if (!sh || sh.getLastRow() < 2) return _baseDatos;
+  const valores = sh.getRange(1, 1, sh.getLastRow(), Math.max(sh.getLastColumn(), 17)).getValues();
+  const enc = valores[0].map(normTxt_);
+  function col(nombre) { const k = normTxt_(nombre); return enc.findIndex(function (h) { return h && h.indexOf(k) === 0; }); }
+  const c = {
+    material: col('Material'), texto: col('Texto breve'), tp: col('TpMt'), fam: col('Familia de Producto'),
+    sub: col('Subfamilia de Producto'), grupo: col('Grupo de Producto'), acab: col('Acabado de Producto'),
+    esp: col('Espesor de Producto'), formato: col('Formato de Producto'), color: col('Color-Diseño'),
+    textura: col('Textura de Producto')
+  };
+  if (c.material < 0 || c.tp < 0 || c.formato < 0) {
+    console.warn('La hoja ' + CONFIG.HOJAS.BASE_DATOS + ' no tiene las columnas esperadas.');
+    return _baseDatos;
+  }
+  const vistos = {};
+  for (let i = 1; i < valores.length; i++) {
+    const r = valores[i];
+    const material = limpiar_(r[c.material]);
+    if (!material) continue;
+    const f = String(r[c.formato] || '').toUpperCase().split('X');
+    const fila = {
+      material: material, texto: c.texto >= 0 ? limpiar_(r[c.texto]) : '',
+      tp: norm_(r[c.tp]), fam: c.fam >= 0 ? normTxt_(r[c.fam]) : '', sub: c.sub >= 0 ? normTxt_(r[c.sub]) : '',
+      grupo: c.grupo >= 0 ? normTxt_(r[c.grupo]) : '', acab: c.acab >= 0 ? normAcabado_(r[c.acab]) : '',
+      esp: c.esp >= 0 ? numero_(r[c.esp]) : NaN, ancho: numero_(f[0]), largo: numero_(f[1]),
+      color: c.color >= 0 ? normTxt_(r[c.color]) : '', textura: c.textura >= 0 ? normTxt_(r[c.textura]) : ''
+    };
+    // la misma fila se repite por centro (Ce.): basta una
+    const k = [fila.material, fila.tp, fila.fam, fila.sub, fila.grupo, fila.acab, fila.esp, fila.ancho, fila.largo,
+      fila.color, fila.textura].join('|');
+    if (vistos[k]) continue;
+    vistos[k] = true;
+    _baseDatos.push(fila);
+  }
+  return _baseDatos;
+}
+
+/**
+ * Códigos de BaseDatos que coinciden con un código pedido (material de Reglas + respuestas del PMO).
+ * Devuelve [{ material, texto }] (sin repetir), o [] si faltan datos para comparar.
+ */
+function codigosExistentes_(mat, valores) {
+  const desnudo = mat.g === 'C';
+  const x = {
+    tp: norm_(mat.t), fam: normTxt_(parteDe_(mat.fam, true)), sub: normTxt_(mat.sn),
+    grupo: desnudo ? 'crudo' : (mat.g === 'R' ? 'recubierto' : ''),
+    acab: normAcabado_(parteDe_(valores.acabado, true)), esp: numero_(valores.espesor),
+    ancho: numero_(valores.ancho), largo: numero_(valores.largo),
+    color: desnudo ? 'desnudo' : normTxt_(parteDe_(valores.diseno, false)),
+    textura: desnudo ? '' : normTxt_(parteDe_(valores.textura, false))
+  };
+  if (!x.tp || isNaN(x.esp) || isNaN(x.ancho) || isNaN(x.largo) || !x.color) return [];
+  const encontrados = [];
+  baseDatos_().forEach(function (r) {
+    if (r.tp !== x.tp || r.esp !== x.esp || r.ancho !== x.ancho || r.largo !== x.largo) return;
+    if (r.fam !== x.fam || r.sub !== x.sub || r.acab !== x.acab || r.color !== x.color) return;
+    if (x.grupo && ['crudo', 'recubierto'].indexOf(r.grupo) >= 0 && r.grupo !== x.grupo) return;
+    if (r.textura && x.textura && r.textura !== x.textura) return;
+    if (!encontrados.some(function (e) { return e.material === r.material; })) {
+      encontrados.push({ material: r.material, texto: r.texto });
+    }
+  });
+  return encontrados.slice(0, 5);
+}
+
+/**
+ * Verificación desde el formulario (mientras se completa un código): devuelve los códigos de BaseDatos
+ * que coinciden, o [] si aún faltan datos. No lanza errores por datos incompletos.
+ */
+function verificarCodigoExistente(c) {
+  c = c || {};
+  let mat;
+  try { mat = validarMaterial_(c.material, c.tipo, c.subfamilia); } catch (e) { return []; }
+  const v = Object.assign({}, c.respuestas || {});
+  if (mat.acabados.length === 1) v.acabado = mat.acabados[0];
+  return codigosExistentes_(mat, v);
 }
 
 /**
@@ -1181,6 +1348,8 @@ function getCatalogo_() {
 /** Limpia la caché del catálogo (ejecutar si se modifica la hoja Reglas). */
 function refrescarCatalogo() {
   CacheService.getScriptCache().remove('catalogo_reglas_v4');
+  CacheService.getScriptCache().remove('disenos_v1');
+  _disenos = null;
   return getCatalogo_().length;
 }
 
@@ -1208,6 +1377,12 @@ function validarMaterial_(material, tipo, subfamilia) {
   return exacto;
 }
 
+/** `depende.valor` '*' = la otra pregunta tiene cualquier respuesta; si no, debe ser ese valor. */
+function cumpleDepende_(dep, valor) {
+  const v = String(valor == null ? '' : valor).trim();
+  return dep.valor === '*' ? !!v && v !== 'N/A' : v === dep.valor;
+}
+
 function validarRespuestas_(preguntas, entrada, etiqueta, ctx) {
   ctx = ctx || {};
   return preguntas.map(function (p) {
@@ -1217,7 +1392,7 @@ function validarRespuestas_(preguntas, entrada, etiqueta, ctx) {
     if (p.soloRecubiertos && ctx.desnudo) {
       return { id: p.id, pregunta: p.texto, respuesta: 'N/A', seccion: p.seccion };
     }
-    if (p.depende && String(entrada[p.depende.id] || '').trim() !== p.depende.valor) {
+    if (p.depende && !cumpleDepende_(p.depende, entrada[p.depende.id])) {
       return { id: p.id, pregunta: p.texto, respuesta: 'N/A', seccion: p.seccion };
     }
     const valor = String(entrada[p.id] == null ? '' : entrada[p.id]).trim();
@@ -1422,7 +1597,8 @@ function desprotegerArchivo_(url) {
 
 /** Campos del briefing (formato de la planilla de factibilidad: datos "Briefing"). */
 const CAMPOS_BRIEFING = ['Tipo de material', 'Familia', 'Subfamilia', 'Marca', 'Acabado', '1 o 2 caras', 'Sustrato',
-  'Espesor (mm)', 'Ancho (mm)', 'Largo (mm)', 'Diseño', 'Textura', 'Tipo de producto', 'Destino', 'Empaquetado', 'Cantidad de piezas'];
+  'Espesor (mm)', 'Ancho (mm)', 'Largo (mm)', 'Diseño', 'Textura', 'Tipo de producto', 'Destino', 'Empaquetado', 'Cantidad de piezas',
+  'Especificación especial'];
 
 /**
  * Datos del briefing agrupados por tipo de material: [{ tipo, codigos: [{ item, campos: { campo: valor } }] }].
@@ -1444,7 +1620,9 @@ function datosBriefing_(r, codigos) {
       'Espesor (mm)': v.espesor || '', 'Ancho (mm)': v.ancho || '', 'Largo (mm)': v.largo || '', 'Diseño': v.diseno || '',
       'Textura': v.textura || '', 'Tipo de producto': v.tipoProductoPmo || '', 'Destino': soloExpo ? 'Exportación' : destino,
       'Empaquetado': emps.map(function (e) { return e.empaquetado; }).join('\n'),
-      'Cantidad de piezas': emps.map(function (e) { return e.piezas; }).join('\n')
+      'Cantidad de piezas': emps.map(function (e) { return e.piezas; }).join('\n'),
+      'Especificación especial': v.especificacion && v.especificacion !== 'N/A' ?
+        v.especificacion + (v.especificacionDetalle && v.especificacionDetalle !== 'N/A' ? ': ' + v.especificacionDetalle : '') : ''
     };
     let g = grupos.filter(function (x) { return x.tipo === c.tipo; })[0];
     if (!g) { g = { tipo: c.tipo, codigos: [] }; grupos.push(g); }
