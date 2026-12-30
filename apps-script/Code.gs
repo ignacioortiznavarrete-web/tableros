@@ -37,6 +37,7 @@ const CONFIG = {
     RESPUESTAS_PMO: 'Respuestas PMO',     // respuestas del PMO
     HISTORIAL: 'Historial',
     ADJUNTOS: 'Adjuntos',
+    BRIEFINGS: 'Briefings',               // registro de briefings (N° correlativo, PMO, archivo)
     CODIGOS: 'Codigos',                   // una fila por código solicitado
     TAREAS: 'Tareas',                     // procesos, tareas, consultas y validaciones con fecha
     FORMATOS: 'Formatos nuevos',          // ancho x largo de las solicitudes de nuevo formato
@@ -195,21 +196,38 @@ function disenos_() {
   const cache = CacheService.getScriptCache();
   const enCache = cache.get('disenos_v1');
   if (enCache) return (_disenos = JSON.parse(enCache));
-  const lista = [];
+  const lista = [], abrev = {};
   try {
     const valores = SpreadsheetApp.openById(CONFIG.DISENOS_SPREADSHEET_ID).getSheets()[0].getDataRange().getValues();
-    const col = (valores[0] || []).map(norm_).indexOf('TIPO');
+    const enc = (valores[0] || []).map(norm_);
+    const col = enc.indexOf('TIPO'), colAb = enc.indexOf('ABREVIADO');
     if (col < 0) throw new Error('la planilla Diseños no tiene la columna "Tipo"');
     valores.slice(1).forEach(function (r) {
       const t = limpiar_(r[col]);
+      if (t && colAb >= 0 && limpiar_(r[colAb])) abrev[normTxt_(t)] = limpiar_(r[colAb]);
       if (t && norm_(t) !== 'DESNUDO' && lista.indexOf(t) < 0) lista.push(t);
     });
   } catch (e) {
     console.warn('No se pudo leer la planilla de Diseños: ' + e.message);
+    _abrevDisenos = {};
     return (_disenos = CATALOGOS.diseno.slice());
   }
   cache.put('disenos_v1', JSON.stringify(lista), 600);
+  cache.put('disenos_abrev_v1', JSON.stringify(abrev), 600);
+  _abrevDisenos = abrev;
   return (_disenos = lista);
+}
+
+let _abrevDisenos = null;
+
+/** Abreviatura de cada diseño (columna "Abreviado" de la planilla Diseños): { texto normalizado: 'BB' }. */
+function abreviaturasDiseno_() {
+  if (_abrevDisenos) return _abrevDisenos;
+  const enCache = CacheService.getScriptCache().get('disenos_abrev_v1');
+  if (enCache) return (_abrevDisenos = JSON.parse(enCache));
+  _disenos = null;
+  disenos_();
+  return _abrevDisenos || {};
 }
 
 // Las columnas C y D (Ancho, Largo) alimentan el catálogo; el resto son los datos del formato.
@@ -330,14 +348,14 @@ const COL_SOL = {
   NUMERO: 1, MATERIAL: 2, FACTIBILIDAD: 3, GRIFFING: 4, ESTADO: 5, SOLICITANTE: 6,
   PROYECTO: 7, TIPO: 8, SUBFAMILIA: 9, FECHA: 10, ETAPA: 11, ESTADO_PMO: 12,
   COMENTARIO_PMO: 13, CORREO: 14, CARPETA: 15, ACTUALIZADO: 16, EXPORTACION: 17, PRODUCCION: 18, DESTINO: 19,
-  EMBALAJE: 20, CODIGOS: 21, TIPO_SOL: 22, ORIGEN: 23, BRIEFING: 24, EMBALAJE_DET: 25
+  EMBALAJE: 20, CODIGOS: 21, TIPO_SOL: 22, ORIGEN: 23, BRIEFING: 24, EMBALAJE_DET: 25, BRIEFING_NUM: 26
 };
 const ENC_SOL = [
   'Numero de solicitud', 'Material', 'Factibilidad', 'Griffing', 'Estado', 'Solicitante',
   'Proyecto', 'Tipo Material', 'Subfamilia', 'Fecha solicitud', 'Etapa actual', 'Estado PMO',
   'Comentario PMO', 'Correo solicitante', 'Carpeta proyecto', 'Última actualización',
   'Exportación', 'Requiere producción', 'Destino', 'Requiere embalaje especial', 'Cantidad de códigos',
-  'Tipo de solicitud', 'Solicitud de origen', 'Briefing', 'Detalle embalaje especial'
+  'Tipo de solicitud', 'Solicitud de origen', 'Briefing', 'Detalle embalaje especial', 'N° Briefing'
 ];
 
 /**
@@ -1213,8 +1231,11 @@ function actualizarEtapa(numero, etapaId, estado, comentario, extras) {
         });
       }
       if (siguiente && siguiente.id === 'CODIFICACION') {
-        const url = crearBriefing_(numero, r);
-        if (url) { sh.getRange(fila, COL_SOL.BRIEFING).setValue(url); r[COL_SOL.BRIEFING - 1] = url; }
+        const b = crearBriefing_(numero, r, usuario);
+        if (b.url) {
+          sh.getRange(fila, COL_SOL.BRIEFING).setValue(b.url); r[COL_SOL.BRIEFING - 1] = b.url;
+          sh.getRange(fila, COL_SOL.BRIEFING_NUM).setValue(b.numero); r[COL_SOL.BRIEFING_NUM - 1] = b.numero;
+        }
       }
       if (siguiente) {
         nuevoPaso = siguiente.id;
@@ -1349,7 +1370,9 @@ function getCatalogo_() {
 function refrescarCatalogo() {
   CacheService.getScriptCache().remove('catalogo_reglas_v4');
   CacheService.getScriptCache().remove('disenos_v1');
+  CacheService.getScriptCache().remove('disenos_abrev_v1');
   _disenos = null;
+  _abrevDisenos = null;
   return getCatalogo_().length;
 }
 
@@ -1595,73 +1618,226 @@ function desprotegerArchivo_(url) {
 
 /* ---------- Briefing para Codificación ---------- */
 
-/** Campos del briefing (formato de la planilla de factibilidad: datos "Briefing"). */
-const CAMPOS_BRIEFING = ['Tipo de material', 'Familia', 'Subfamilia', 'Marca', 'Acabado', '1 o 2 caras', 'Sustrato',
-  'Espesor (mm)', 'Ancho (mm)', 'Largo (mm)', 'Diseño', 'Textura', 'Tipo de producto', 'Destino', 'Empaquetado', 'Cantidad de piezas',
-  'Especificación especial'];
+/* ============================================================================
+ *  Briefing (formato "1_Briefing_Actualizado_Nov_2026")
+ *  Al pasar a Codificación se crea "Briefing <N°> - <Proyecto>" en la carpeta
+ *  <raíz>/<Nombre del PMO>. Una pestaña "Inicio Requerimiento <tipo>" por tipo
+ *  de material (una fila por código, columnas B..AM como la planilla) y su
+ *  "Cargar a SAP <tipo>" (los mismos datos en claves, una columna por posición).
+ *  El N° de briefing es correlativo y queda en la hoja "Briefings".
+ * ========================================================================== */
+
+const TIPOS_MATERIAL_BRIEFING = {
+  Z101: 'AGLOMERADO_DESNUDO', Z102: 'AGLOMERADO_MELAMINICO', Z105: 'AGLOMERADO_ENCHAPADO', Z201: 'MDF_DESNUDO',
+  Z202: 'MDF_MELAMINICO', Z204: 'MDF_ENCHAPADO', Z206: 'MDF_RANURADO', Z210: 'MDF_REMANUFACTURADO', Z213: 'MDF_PINTADO',
+  Z801: 'MDP_DESNUDO', Z802: 'MDP_RECUBIERTO'
+};
+// Tipos que llevan textura y terminación (columna Q de la planilla)
+const TIPOS_CON_TEXTURA = ['Z102', 'Z202', 'Z802', 'Z206', 'Z210'];
+// Terminación según la textura (tabla TEXTURA / TERMINACIÓN de la planilla)
+const TERMINACION_POR_TEXTURA = { 'liso': 'Mate', 'satinado': 'Frosty', 'texstone': 'Natural', 'textone': 'Natural',
+  'mate basic': 'Mate', 'natural mat': 'Natural' };
+const CLAVE_TERMINACION = { 'Mate': 'M', 'Frosty': 'F', 'Natural': 'N', 'Brillo': 'B' };
+
+// Fila 10 de "Inicio Requerimiento", columnas B..AM
+const ENC_BRIEFING = ['Correlativo', 'Pais', 'Organización', 'Canal', 'Centro', 'Tipo de Material (PT)', 'Familia',
+  'SubFamilia', 'Marca', 'Acabado', 'Espesor', 'Ancho', 'Largo', 'Color Diseño', 'Textura', 'Terminación', 'Tipo Paquete',
+  'Cantidad Piezas', 'Tipo Paquete 2da.', 'Cantidad Piezas 2da.', 'Caras', 'Perfil', 'Clase Lámina', 'Extratim',
+  'Tipo Paquete', 'Cantidad Piezas', 'Tipo Paquete', 'Cantidad Piezas', 'Tipo Paquete', 'Cantidad Piezas', 'Info Contacto',
+  'Observaciones', 'TextoComercial', 'Densidad', 'Emisión', 'Co-Producto 1', 'Co-Producto 2', 'Co-Producto 3'];
+// Grupos de la fila 6 (columna inicial y final, 1 = B)
+const GRUPOS_BRIEFING = [
+  { texto: 'DATOS DE VENTAS 1', desde: 6, hasta: 24, color: '#1f7a63' },
+  { texto: 'DATOS DE VENTAS 2', desde: 25, hasta: 32, color: '#2563eb' },
+  { texto: 'DATOS MARKETING', desde: 33, hasta: 33, color: '#b45309' },
+  { texto: 'DATOS TECNOLOGÍA Y DESARROLLO', desde: 34, hasta: 38, color: '#7c3aed' }
+];
+// "Cargar a SAP": [rótulo, índice en ENC_BRIEFING (0 = Correlativo), transformación]
+const FILAS_SAP = [
+  ['Tipo de Material (PT)', 5, function (v) { return String(v).slice(0, 4); }],
+  ['Familia', 6, function (v) { return String(v).slice(0, 1); }],
+  ['SubFamilia', 7, function (v) { return String(v).slice(0, 3); }],
+  ['Marca', 8], ['Acabado', 9], ['Espesor', 10], ['Ancho', 11], ['Largo', 12],
+  ['Color Diseño', 'claveColor'], ['Textura', 'claveTextura'], ['Terminación', 'claveTerminacion'],
+  ['Tipo Paquete', 16, function (v) { return String(v).slice(0, 2); }], ['Cantidad Piezas', 17],
+  ['Tipo Paquete', 18, function (v) { return String(v).slice(0, 2); }], ['Cantidad Piezas 2da.', 19],
+  ['Caras', 20], ['Perfil', 21], ['Clase Lámina', 22], ['Extratim', 23],
+  ['Tipo Paquete', 24, function (v) { return String(v).slice(0, 2); }], ['Cantidad Piezas', 25],
+  ['Tipo Paquete', 26, function (v) { return String(v).slice(0, 2); }], ['Cantidad Piezas', 27],
+  ['Tipo Paquete', 28, function (v) { return String(v).slice(0, 2); }], ['Cantidad Piezas', 29],
+  ['Info Contacto', 30], ['Observaciones', 31], ['Texto Comercial', 32], ['Densidad', 33], ['Emisión', 34],
+  ['Co-Producto 1', 35], ['Co-Producto 2', 36], ['Co-Producto 3', 37]
+];
+const ENC_BRIEFINGS = ['N° Briefing', 'Solicitud', 'Proyecto', 'PMO', 'Correo PMO', 'Tipos de material', 'Códigos',
+  'Fecha', 'Archivo'];
+
+/** "jose.ortiz@masisa.com" → "Jose Ortiz". */
+function nombreDeCorreo_(correo) {
+  return String(correo || '').split('@')[0].split(/[._-]+/).filter(String).map(function (p) {
+    return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+  }).join(' ') || 'PMO';
+}
 
 /**
- * Datos del briefing agrupados por tipo de material: [{ tipo, codigos: [{ item, campos: { campo: valor } }] }].
- * Si el destino es Nacional y Exportación, el empaquetado del briefing es sólo el de Exportación.
+ * Filas del briefing agrupadas por tipo de material: [{ tipo, filas: [[B..AM]], claves: [{...}] }].
+ * Con Nacional y Exportación, los empaquetados son sólo los de Exportación.
  */
-function datosBriefing_(r, codigos) {
+function filasBriefing_(r, codigos, fact, correoPmo) {
   const destino = destinoFila_(r);
   const soloExpo = destino.indexOf('Exportación') >= 0;
   const cat = getCatalogo_();
+  const abrev = abreviaturasDiseno_();
+  const embalaje = r[COL_SOL.EMBALAJE - 1] === 'Sí' ? 'Embalaje especial: ' + (r[COL_SOL.EMBALAJE_DET - 1] || 'Sí') : '';
   const grupos = [];
   codigos.forEach(function (c) {
     const mat = cat.filter(function (x) { return norm_(x.d) === norm_(c.material) && x.t === c.tipo && x.s === c.subfamilia; })[0] || {};
     const v = c.valores || {};
+    const f = factCodigo_(fact, c.item) || {};
+    const desnudo = mat.g === 'C';
+    const conTextura = TIPOS_CON_TEXTURA.indexOf(c.tipo) >= 0 && !desnudo;
     const emps = (c.empaquetados || []).filter(function (e) { return !soloExpo || e.destino === 'Exportación'; });
-    const caras = /1$/.test(String(v.acabado || '').split(' - ')[0]) ? '1C - Una Cara' : /2$/.test(String(v.acabado || '').split(' - ')[0]) ? '2C - Dos Caras' : '';
-    const campos = {
-      'Tipo de material': c.tipo, 'Familia': v.familia || mat.fam || '', 'Subfamilia': c.subfamilia + (mat.sn ? ' - ' + mat.sn : ''),
-      'Marca': (mat.marcas || {})[v.acabado] || '', 'Acabado': v.acabado || '', '1 o 2 caras': caras, 'Sustrato': v.sustrato || '',
-      'Espesor (mm)': v.espesor || '', 'Ancho (mm)': v.ancho || '', 'Largo (mm)': v.largo || '', 'Diseño': v.diseno || '',
-      'Textura': v.textura || '', 'Tipo de producto': v.tipoProductoPmo || '', 'Destino': soloExpo ? 'Exportación' : destino,
-      'Empaquetado': emps.map(function (e) { return e.empaquetado; }).join('\n'),
-      'Cantidad de piezas': emps.map(function (e) { return e.piezas; }).join('\n'),
-      'Especificación especial': v.especificacion && v.especificacion !== 'N/A' ?
-        v.especificacion + (v.especificacionDetalle && v.especificacionDetalle !== 'N/A' ? ': ' + v.especificacionDetalle : '') : ''
+    const paq = function (i) { return emps[i] ? emps[i].empaquetado : ''; };
+    const pzs = function (i) { return emps[i] && emps[i].piezas ? emps[i].piezas + ' UN' : ''; };
+    const codAcabado = parteDe_(v.acabado, false);
+    const textura = conTextura && v.textura && v.textura !== 'N/A' ? parteDe_(v.textura, false) : '';
+    const terminacion = textura ? TERMINACION_POR_TEXTURA[normTxt_(textura)] || '' : '';
+    const diseno = !desnudo && v.diseno && v.diseno !== 'N/A' ? parteDe_(v.diseno, false) : '';
+    const especificacion = v.especificacion && v.especificacion !== 'N/A' ? 'Especificación especial: ' + v.especificacion +
+      (v.especificacionDetalle && v.especificacionDetalle !== 'N/A' ? ' (' + v.especificacionDetalle + ')' : '') : '';
+    const centro = String(f.centroSustrato || '').split('_')[0];
+    const fila = [
+      0, '', '', '', centro,
+      c.tipo + (TIPOS_MATERIAL_BRIEFING[c.tipo] ? '_' + TIPOS_MATERIAL_BRIEFING[c.tipo] : ''),
+      v.familia || mat.fam || '', c.subfamilia + (mat.sn ? ' - ' + mat.sn : ''), (mat.marcas || {})[v.acabado] || '',
+      v.acabado || '', v.espesor || '', v.ancho || '', v.largo || '', diseno, textura, terminacion,
+      paq(0), pzs(0), paq(1), pzs(1),
+      /1$/.test(codAcabado) ? 1 : /2$/.test(codAcabado) ? 2 : '',
+      ['Z206', 'Z210'].indexOf(c.tipo) >= 0 ? 'T' : '', '', '',
+      paq(2), pzs(2), paq(3), pzs(3), paq(4), pzs(4),
+      correoPmo || '', [especificacion, embalaje].filter(String).join(' · '), '',
+      f.densidad && f.densidad !== 'N/A' ? f.densidad : '', '',
+      [1, 2, 3].map(function (n) { const x = f['coproducto' + n]; return x && x !== 'N/A' ? x : ''; })[0],
+      (f.coproducto2 && f.coproducto2 !== 'N/A') ? f.coproducto2 : '',
+      (f.coproducto3 && f.coproducto3 !== 'N/A') ? f.coproducto3 : ''
+    ];
+    const claves = {
+      claveColor: diseno ? abrev[normTxt_(diseno)] || '00' : '00',
+      claveTextura: textura ? parteDe_(v.textura, true) : '0',
+      claveTerminacion: terminacion ? CLAVE_TERMINACION[terminacion] || '0' : '0'
     };
     let g = grupos.filter(function (x) { return x.tipo === c.tipo; })[0];
-    if (!g) { g = { tipo: c.tipo, codigos: [] }; grupos.push(g); }
-    g.codigos.push({ item: c.item, material: c.material, campos: campos });
+    if (!g) { g = { tipo: c.tipo, filas: [], claves: [], items: [] }; grupos.push(g); }
+    fila[0] = g.filas.length + 1;   // correlativo dentro del tipo
+    g.filas.push(fila);
+    g.claves.push(claves);
+    g.items.push(c.item);
   });
   return grupos;
 }
 
-/** Crea el archivo "Briefing" en la carpeta del proyecto: una pestaña por tipo de material. Devuelve su URL. */
-function crearBriefing_(numero, r) {
+/** N° correlativo del briefing (el mismo si la solicitud ya tenía uno). */
+function numeroBriefing_(numero) {
+  const sh = hoja_(CONFIG.HOJAS.BRIEFINGS, ENC_BRIEFINGS);
+  const n = sh.getLastRow() - 1;
+  let max = 0;
+  if (n > 0) {
+    const datos = sh.getRange(2, 1, n, 2).getValues();
+    for (let i = 0; i < datos.length; i++) {
+      if (String(datos[i][1]).trim() === String(numero)) return { numero: Number(datos[i][0]), fila: i + 2 };
+      max = Math.max(max, Number(datos[i][0]) || 0);
+    }
+  }
+  return { numero: max + 1, fila: 0 };
+}
+
+/** Escribe una pestaña "Inicio Requerimiento <tipo>" con el formato de la planilla. */
+function escribirInicioRequerimiento_(sh, nBriefing, autoriza, numero, proyecto, g) {
+  const N = ENC_BRIEFING.length;   // columnas B..AM
+  sh.getRange(2, 2, 2, 5).merge().setValue('NÚMERO BRIEFING').setFontWeight('bold').setBackground('#0f5c4a')
+    .setFontColor('#ffffff').setVerticalAlignment('middle');
+  sh.getRange(2, 7, 2, 1).merge().setValue(nBriefing).setFontSize(14).setFontWeight('bold').setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+  sh.getRange(2, 8, 2, 1).merge().setValue('AUTORIZA CREACIÓN').setFontWeight('bold').setBackground('#0f5c4a')
+    .setFontColor('#ffffff').setVerticalAlignment('middle');
+  sh.getRange(2, 9, 2, 1).merge().setValue(autoriza).setFontWeight('bold').setVerticalAlignment('middle');
+  sh.getRange(2, 11, 2, 4).setValues([['SOLICITUD', numero, 'PROYECTO', proyecto], ['TIPO MATERIAL', g.tipo, '', '']])
+    .setVerticalAlignment('middle');
+  GRUPOS_BRIEFING.forEach(function (x) {
+    sh.getRange(6, x.desde + 1, 3, x.hasta - x.desde + 1).merge().setValue(x.texto).setFontWeight('bold')
+      .setHorizontalAlignment('center').setVerticalAlignment('middle').setBackground(x.color).setFontColor('#ffffff');
+  });
+  sh.getRange(10, 2, 1, N).setValues([ENC_BRIEFING]).setFontWeight('bold').setBackground('#e2ece9').setWrap(true)
+    .setVerticalAlignment('middle');
+  const datos = g.filas.map(function (f) { return f.map(function (x) { return seguro_(x); }); });
+  const rango = sh.getRange(11, 2, datos.length, N);
+  sh.getRange(11, 13, datos.length, 2).setNumberFormat('@');   // Ancho y Largo como texto (0017)
+  rango.setValues(datos).setVerticalAlignment('middle');
+  sh.getRange(10, 2, datos.length + 1, N).setBorder(true, true, true, true, true, true, '#cbd5e1',
+    SpreadsheetApp.BorderStyle.SOLID);
+  sh.setFrozenRows(10);
+  sh.setColumnWidth(1, 20);
+  for (let c = 2; c <= N + 1; c++) sh.setColumnWidth(c, c >= 7 && c <= 11 ? 190 : 120);
+}
+
+/** Escribe "Cargar a SAP <tipo>": los mismos datos en claves, una columna por posición (Pos. 1..n). */
+function escribirCargarSap_(sh, nBriefing, autoriza, g) {
+  sh.getRange(2, 2, 2, 1).merge().setValue('NÚMERO BRIEFING').setFontWeight('bold').setBackground('#0f5c4a')
+    .setFontColor('#ffffff');
+  sh.getRange(2, 3, 2, 1).merge().setValue(nBriefing).setFontWeight('bold');
+  sh.getRange(2, 4, 2, 1).merge().setValue('AUTORIZA CREACIÓN').setFontWeight('bold').setBackground('#0f5c4a')
+    .setFontColor('#ffffff');
+  sh.getRange(2, 5, 2, 1).merge().setValue(autoriza).setFontWeight('bold');
+  const filas = [['DATOS GRILLA VENTAS'].concat(g.filas.map(function (f, i) { return 'Pos. ' + (i + 1); }))]
+    .concat(FILAS_SAP.map(function (def) {
+      return [def[0]].concat(g.filas.map(function (f, i) {
+        if (typeof def[1] === 'string') return g.claves[i][def[1]];
+        const v = f[def[1]];
+        return seguro_(def[2] ? def[2](v) : v);
+      }));
+    }));
+  sh.getRange(5, 2, filas.length, filas[0].length).setNumberFormat('@').setValues(filas)
+    .setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+  sh.getRange(5, 2, 1, filas[0].length).setFontWeight('bold').setBackground('#e2ece9');
+  sh.getRange(5, 2, filas.length, 1).setFontWeight('bold');
+  sh.setColumnWidth(2, 200);
+}
+
+/**
+ * Crea el briefing al pasar a Codificación. Carpeta: <raíz>/<Nombre del PMO>. Archivo: "Briefing <N°> - <Proyecto>".
+ * Devuelve { url, numero } (url vacía si no se pudo crear).
+ */
+function crearBriefing_(numero, r, correoPmo) {
   try {
     const codigos = codigosSolicitud_(numero, r, leerCodigos_(), leerFactibilidad_());
-    const grupos = datosBriefing_(r, codigos);
-    const libro = SpreadsheetApp.create('Briefing ' + numero + ' - ' + nombreSeguro_(r[COL_SOL.PROYECTO - 1]));
+    const fact = leerFactibilidad_()[numero];
+    const grupos = filasBriefing_(r, codigos, fact, correoPmo);
+    const reg = numeroBriefing_(numero);
+    const proyecto = String(r[COL_SOL.PROYECTO - 1] || '');
+    const autoriza = nombreDeCorreo_(correoPmo);
+    const libro = SpreadsheetApp.create('Briefing ' + reg.numero + ' - ' + nombreSeguro_(proyecto));
     grupos.forEach(function (g, i) {
-      const sh = i === 0 ? libro.getSheets()[0] : libro.insertSheet();
-      sh.setName(g.tipo || ('Tipo ' + (i + 1)));
-      const filas = [['Briefing ' + numero + ' · Tipo de material ' + g.tipo].concat(g.codigos.map(function () { return ''; })),
-        ['Dato'].concat(g.codigos.map(function (c) { return 'Código ' + c.item + ' · ' + c.material; }))]
-        .concat(CAMPOS_BRIEFING.map(function (k) {
-          return [k].concat(g.codigos.map(function (c) { return seguro_(c.campos[k]); }));
-        }));
-      const ancho = filas[1].length;
-      sh.getRange(1, 1, filas.length, ancho).setValues(filas).setWrap(true).setVerticalAlignment('middle');
-      sh.getRange(1, 1, 1, ancho).merge().setFontSize(14).setFontWeight('bold').setFontColor('#ffffff').setBackground('#0f5c4a');
-      sh.getRange(2, 1, 1, ancho).setFontWeight('bold').setFontColor('#ffffff').setBackground('#1f7a63');
-      sh.getRange(3, 1, filas.length - 2, 1).setFontWeight('bold').setFontColor('#334155').setBackground('#f1f5f4');
-      sh.getRange(2, 1, filas.length - 1, ancho).setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
-      sh.setColumnWidth(1, 200);
-      for (let c = 2; c <= ancho; c++) sh.setColumnWidth(c, 240);
-      sh.setFrozenRows(2);
+      const ini = i === 0 ? libro.getSheets()[0] : libro.insertSheet();
+      ini.setName('Inicio Requerimiento ' + g.tipo);
+      escribirInicioRequerimiento_(ini, reg.numero, autoriza, numero, proyecto, g);
+      escribirCargarSap_(libro.insertSheet('Cargar a SAP ' + g.tipo), reg.numero, autoriza, g);
     });
     const archivo = DriveApp.getFileById(libro.getId());
-    const m = String(r[COL_SOL.CARPETA - 1] || '').match(/folders\/([-\w]{10,})/);
-    if (m) archivo.moveTo(DriveApp.getFolderById(m[1]));
-    return archivo.getUrl();
+    const carpeta = obtenerOCrearCarpeta_(DriveApp.getFolderById(CONFIG.CARPETA_FACTIBILIDAD_ID), nombreSeguro_(autoriza));
+    archivo.moveTo(carpeta);
+    // Si la solicitud ya tenía un briefing (se volvió a pedir la creación), el anterior se envía a la papelera
+    const previo = String(r[COL_SOL.BRIEFING - 1] || '').match(/\/d\/([-\w]{10,})/);
+    if (previo && previo[1] !== libro.getId()) {
+      try { DriveApp.getFileById(previo[1]).setTrashed(true); } catch (e) { /* sin acceso: se deja */ }
+    }
+    const registro = [reg.numero, numero, seguro_(proyecto), autoriza, correoPmo || '',
+      grupos.map(function (g) { return g.tipo; }).join(', '), codigos.length, new Date(), archivo.getUrl()];
+    const sh = hoja_(CONFIG.HOJAS.BRIEFINGS, ENC_BRIEFINGS);
+    if (reg.fila) sh.getRange(reg.fila, 1, 1, registro.length).setValues([registro]);
+    else sh.appendRow(registro);
+    return { url: archivo.getUrl(), numero: reg.numero };
   } catch (e) {
     console.warn('No se pudo crear el briefing: ' + e);
-    return '';
+    return { url: '', numero: '' };
   }
 }
 
@@ -1921,6 +2097,7 @@ function listarSolicitudes_() {
         tipoSolicitud: String(r[COL_SOL.TIPO_SOL - 1] || TIPOS_SOLICITUD[0]),
         origen: String(r[COL_SOL.ORIGEN - 1] || ''),
         briefingUrl: String(r[COL_SOL.BRIEFING - 1] || ''),
+        briefingNum: String(r[COL_SOL.BRIEFING_NUM - 1] || ''),
         tareas: tareas[numero] || [],
         adjuntos: adjuntos[numero] || [],
         codigos: codigosSolicitud_(numero, r, codigos, respuestas),

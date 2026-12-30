@@ -1224,7 +1224,8 @@
   /* ---------- Briefing (Codificación) ---------- */
 
   const CAMPOS_BRIEFING = ['Tipo de material', 'Familia', 'Subfamilia', 'Marca', 'Acabado', '1 o 2 caras', 'Sustrato',
-    'Espesor (mm)', 'Ancho (mm)', 'Largo (mm)', 'Diseño', 'Textura', 'Tipo de producto', 'Destino', 'Empaquetado', 'Cantidad de piezas'];
+    'Espesor (mm)', 'Ancho (mm)', 'Largo (mm)', 'Diseño', 'Textura', 'Tipo de producto', 'Destino', 'Empaquetado', 'Cantidad de piezas',
+    'Especificación especial'];
 
   /** Igual que el archivo Briefing: un bloque por tipo de material; con Nacional y Exportación, sólo el empaquetado de expo. */
   function datosBriefing(s) {
@@ -1243,7 +1244,9 @@
         'Diseño': v.diseno || '', 'Textura': v.textura || '', 'Tipo de producto': v.tipoProductoPmo || '',
         'Destino': soloExpo ? 'Exportación' : s.destino,
         'Empaquetado': emps.map(function (e) { return e.empaquetado; }).join('\n'),
-        'Cantidad de piezas': emps.map(function (e) { return e.piezas; }).join('\n')
+        'Cantidad de piezas': emps.map(function (e) { return e.piezas; }).join('\n'),
+        'Especificación especial': v.especificacion && v.especificacion !== 'N/A' ? v.especificacion +
+          (v.especificacionDetalle && v.especificacionDetalle !== 'N/A' ? ': ' + v.especificacionDetalle : '') : ''
       };
       let g = grupos.filter(function (x) { return x.tipo === c.tipo; })[0];
       if (!g) { g = { tipo: c.tipo, codigos: [] }; grupos.push(g); }
@@ -1254,7 +1257,7 @@
 
   function briefingHtml(s) {
     return '<div class="briefing">' + datosBriefing(s).map(function (g) {
-      return '<div class="briefing-tipo"><div class="briefing-titulo">📋 Briefing · Tipo de material <b>' + esc(g.tipo) + '</b>' +
+      return '<div class="briefing-tipo"><div class="briefing-titulo">📋 Briefing' + (s.briefingNum ? ' N° ' + esc(s.briefingNum) : '') + ' · Tipo de material <b>' + esc(g.tipo) + '</b>' +
           ' <span class="hint">(' + g.codigos.length + ' código' + (g.codigos.length > 1 ? 's' : '') + ')</span></div>' +
         '<div class="tabla-wrap"><table class="tabla-codigos briefing-tabla"><thead><tr><th>Dato</th>' +
           g.codigos.map(function (c) { return '<th>Código ' + c.item + ' · ' + esc(c.material) + '</th>'; }).join('') + '</tr></thead><tbody>' +
@@ -1388,7 +1391,8 @@
       (s.griffing ? '<a class="btn btn-ghost btn-sm" target="_blank" href="' + esc(s.griffing) + '">Griffing</a>' : '') +
       (esMio('PMO') ? '<button class="btn btn-ghost btn-sm" data-editar="' + esc(s.numero) + '">✎ Editar solicitud</button>' : '') +
       '<button class="btn btn-ghost btn-sm" data-ver-factibilidad="' + esc(s.numero) + '">🔎 Ver factibilidad</button>' +
-      (s.briefingUrl ? '<a class="btn btn-ghost btn-sm" target="_blank" href="' + esc(s.briefingUrl) + '">📋 Briefing (Drive)</a>' : '') +
+      (s.briefingUrl ? '<a class="btn btn-ghost btn-sm" target="_blank" href="' + esc(s.briefingUrl) + '">📋 Briefing' +
+        (s.briefingNum ? ' N° ' + esc(s.briefingNum) : '') + ' (Drive)</a>' : '') +
       (esMio('TYD') && pendienteEn(s, 'TYD') && !esperaPmo(s, 'TYD') ? '<button class="btn btn-primary btn-sm" data-factibilidad="' + esc(s.numero) + '">' +
         (s.tydRespondida ? '📝 Actualizar factibilidad' : '📝 Responder factibilidad') + '</button>' : '') +
       (etapaAdjuntoPara(s, vista) ? '<label class="btn btn-ghost btn-sm">📎 Adjuntar' +

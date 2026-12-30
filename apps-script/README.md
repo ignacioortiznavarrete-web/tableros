@@ -23,8 +23,21 @@ PMO (análisis) → T&D → Costos → Operaciones Portuarias* → Producción �
 - **Codificación** ve la solicitud en **formato briefing**: un briefing por **tipo de material** (Tipo de material,
   Familia, Subfamilia, Marca, Acabado, 1 o 2 caras, Sustrato, Espesor, Ancho, Largo, Diseño, Textura, Tipo de
   producto, Destino, Empaquetado y piezas). Si el destino es Nacional y Exportación, el briefing sólo lleva lo de
-  exportación. Al pasar a Codificación se crea además el archivo `Briefing SOL-XXXX` (una pestaña por tipo de
-  material) en la carpeta del proyecto.
+  exportación.
+- **Archivo de briefing** (formato de *1_Briefing_Actualizado_Nov_2026*): al pedir la creación de códigos se crea
+  **`Briefing <N°> - <Proyecto>`** en la carpeta **`<Factibilidad>/<Nombre del PMO>`** (el PMO que pidió la
+  creación, ej. *Jose Ortiz*). El N° es correlativo y queda en la hoja **`Briefings`** y en la columna *N° Briefing*
+  de `Solicitudes PMO`. Por cada tipo de material lleva:
+  - **Inicio Requerimiento <tipo>**: NÚMERO BRIEFING y AUTORIZA CREACIÓN arriba, los grupos *Datos de ventas 1 / 2,
+    Marketing y Tecnología y Desarrollo* y una fila por código con las columnas B..AM de la planilla (tipo de material
+    `Z202_MDF_MELAMINICO`, familia, subfamilia, marca, acabado, medidas, color, textura, terminación, paquetes y
+    piezas, caras, perfil, contacto, observaciones, densidad, coproductos). Centro, densidad y coproductos vienen de
+    la factibilidad de T&D.
+  - **Cargar a SAP <tipo>**: los mismos datos en claves (Z202, M, MLI, color `BB`, textura `L`, terminación `M`,
+    paquete `EV`…), una columna por posición.
+  - Quedan vacíos los datos que la solicitud no pide: País, Organización, Canal, Clase lámina, Extratim, Texto
+    comercial y Emisión.
+  - Si se vuelve a pedir la creación de la misma solicitud, conserva su N° y el archivo anterior va a la papelera.
 - Ya no existen *Liberación PMO* ni *Planificación*: las solicitudes que estaban ahí pasan a PMO (validación)
   y a Producción, respectivamente.
 - Una solicitud cancelada se reabre editándola (vuelve a PMO · en análisis).

@@ -14,6 +14,18 @@ const any=()=>new Proxy(function(){},{get:()=>any(),apply:()=>any()});
 const fileWrites=[];
 global.PROTECCIONES=[]; const fileSheet={protect(){const p={setDescription(){return p},removeEditors(){},getEditors(){return []},canDomainEdit(){return false},addEditors(e){PROTECCIONES.push(e)}};return p},getProtections(){return [{remove(){PROTECCIONES.push('QUITADA')}}]},setName(){},clear(){},getMaxRows:()=>5,getMaxColumns:()=>2,setRowHeight(){},setColumnWidth(){},setFrozenRows(){},
  getRange(){return new Proxy({},{get:(t,k)=>k==='setValues'?(v)=>{fileWrites.push(v);return any()}:()=>any()})}};
+// Libros creados con SpreadsheetApp.create: guardan sus pestañas y celdas escritas
+global.LIBROS=[];
+function hojaLibro(name){const h={name,cells:{},setName(n){h.name=n;return h},
+ getRange(r,c,nr=1,nc=1){const pr=new Proxy({},{get:(t,k)=>{
+  if(k==='setValues')return v=>{fileWrites.push(v);v.forEach((row,i)=>row.forEach((x,j)=>h.cells[(r+i)+','+(c+j)]=x));return pr};
+  if(k==='setValue')return x=>{h.cells[r+','+c]=x;return pr};
+  return ()=>pr;}});return pr},
+ celda:(r,c)=>h.cells[r+','+c], protect:()=>fileSheet.protect(), getProtections:()=>[]};
+ return new Proxy(h,{get:(t,k)=>k in t?t[k]:()=>any()})}
+function libro(nombre){const id='LIBRO'+(LIBROS.length+1);const L={nombre,id,hojas:[hojaLibro('Hoja 1')],
+ getId:()=>id,getSheets:()=>L.hojas,getSheetByName:n=>L.hojas.find(h=>h.name===n)||null,
+ insertSheet:n=>{const h=hojaLibro(n||'Hoja');L.hojas.push(h);return h}};LIBROS.push(L);return L}
 const sheets={}; const reglas=mkSheet('Reglas'); sheets.Reglas=reglas;
 global.__U='jose.ortiz@masisa.com';
 const SSID='15CthLu7g7xMfp6KNg8veRVQQS0sah7QRbRCpoSEOoLo';
@@ -22,11 +34,12 @@ const disenos=mkSheet('Hoja 1'); disenos.d.splice(0,1,['id','Tipo','Abreviado'],
 const DISENOS_ID='184knY_5_zweDarfvDP_uYHh2bQzp9Juv3b1Qcn6cjs4';
 const main={getSheetByName:n=>sheets[n]||null,insertSheet:n=>(sheets[n]=mkSheet(n))};
 global.SpreadsheetApp={openById:id=>id===SSID?main:id===DISENOS_ID?{getSheets:()=>[disenos]}:{getSheetByName:n=>n==='Factibilidad'?null:fileSheet,getSheets:()=>[fileSheet],insertSheet:()=>fileSheet,rename(){}},flush(){},
- create:()=>({getId:()=>'f1',getSheets:()=>[fileSheet],getSheetByName:()=>null,insertSheet:()=>fileSheet}),BorderStyle:{},ProtectionType:{SHEET:'SHEET'}};
+ create:nombre=>libro(nombre),BorderStyle:{},ProtectionType:{SHEET:'SHEET'}};
 const URL='https://docs.google.com/spreadsheets/d/ABCDEFGHIJKLMNOPQRSTUVWXYZ123/edit';
-const folder={getFolders:()=>({hasNext:()=>false}),createFolder:()=>folder,getUrl:()=>'https://drive.google.com/drive/folders/FOLDERID1234567',
+global.CARPETAS=[]; global.MOVIDOS=[]; global.PAPELERA=[];
+const folder={getFolders:()=>({hasNext:()=>false}),createFolder:n=>{CARPETAS.push(n);const f=Object.assign({},folder,{nombre:n});return f;},getUrl:()=>'https://drive.google.com/drive/folders/FOLDERID1234567',
   createFile:b=>({getMimeType:()=>b.t,getUrl:()=>'fileurl/'+b.n,getId:()=>'ID'+b.n})};
-global.DriveApp={getFolderById:()=>folder,getFileById:()=>({moveTo(){},getUrl:()=>URL})};
+global.DriveApp={getFolderById:()=>folder,getFileById:id=>({moveTo(f){MOVIDOS.push([id,f.nombre||'(raíz)'])},getUrl:()=>'https://docs.google.com/spreadsheets/d/'+id+'XXXXXXXXXXXXXXXXXXXX/edit',setTrashed(){PAPELERA.push(id)}})};
 global.Session={getActiveUser:()=>({getEmail:()=>global.__U})};
 global.LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})};
 global.CacheService={getScriptCache:()=>({get:()=>null,put(){},remove(){}})};
